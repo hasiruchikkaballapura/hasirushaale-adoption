@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-11-30 v9.17">
+<meta name="app-version" content="2026-11-30 v9.18">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -524,13 +524,13 @@ function isEditing() {
     (APP.a4files && APP.a4files.length > 0) || !!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName));
 }
 // v9.17: same-campus / merged schools (tab "School links") and not-interested schools
-function linkName(l) { return (l.type === 'Merged' ? 'Merged with ' : 'Same campus as ') + l.name + ' (Sl. ' + l.id + ')'; }
+function linkName(l) { return (l.type === 'Merged' ? 'Merged with ' : 'Same campus or nearby: ') + l.name + ' (Sl. ' + l.id + ')'; }   // v9.18: "or nearby" (possible same-campus / same-village schools are linked too)
 function linkWith(l) { return l.assignedTo === 'Taken' ? 'given to another coordinator\'s volunteer' : l.assignedTo ? 'now with ' + (l.assignedName || l.assignedTo) : 'not given yet'; }
 function assignHintHtml(s) {
   if (APP.me.role === 'Volunteer' || (!s.notInterested && !(s.links || []).length)) return '';
   return '<div class="msg warn" id="assignhint"><b>👥 Who to give this school to</b>' +
     (s.notInterested ? '<div style="margin-top:4px">⚠ ' + esc(WORDS.notInterestedMsg) + '</div>' : '') +
-    (s.links || []).map(function (l) { return '<div style="margin-top:4px">🔗 ' + esc(linkName(l)) + ': ' + esc(WORDS.linkedMsg) + ' <span class="small">(' + esc(linkWith(l)) + ')</span></div>'; }).join('') + '</div>';
+    (s.links || []).map(function (l) { return '<div style="margin-top:4px">🔗 ' + esc(linkName(l)) + '. ' + esc(WORDS.linkedMsg) + ' <span class="small">(' + esc(linkWith(l)) + ')</span></div>'; }).join('') + '</div>';
 }
 function schoolChips(s) {
   return (s.caution ? chip(WORDS.caution, 'warn') : '') + (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + (s.links || []).map(function (l) { return chip('🔗 ' + linkName(l), 'warn'); }).join('') + (s.notWilling ? chip(WORDS.notWilling + (s.first && s.first.notWillingReason ? ': ' + s.first.notWillingReason : ''), 'bad') : '') + alertChips(s.alerts) +
@@ -1755,7 +1755,7 @@ function giveSchools(ids, done, checked) {
       if (s.notInterested) notes.push('⚠ <b>' + esc(s.name) + '</b>: ' + esc(WORDS.notInterestedMsg));
       (s.links || []).forEach(function (l) {
         if (want.indexOf(String(l.id)) >= 0 || l.assignedTo === APP.giveTo) return;
-        notes.push('🔗 <b>' + esc(s.name) + '</b>: ' + esc(linkName(l)) + ' (' + esc(linkWith(l)) + '). ' + esc(WORDS.linkedMsg));
+        notes.push('🔗 <b>' + esc(s.name) + '</b> — ' + esc(linkName(l)) + ' (' + esc(linkWith(l)) + '). ' + esc(WORDS.linkedMsg));
         if (!l.assignedTo && extra.indexOf(String(l.id)) < 0) extra.push(String(l.id));
       });
     });
@@ -2368,8 +2368,8 @@ var FAQS = [
   ] },
   { for: 'Coordinators', title: 'Who to give special schools to', items: [
     ['A school says "Not interested in Phase 1". What do I do?', 'Give it to a <b>core volunteer</b>. They can gauge the school\'s willingness in Phase 2. The school page and the Give button remind you of this.'],
-    ['A school says "Same campus as …" or "Merged with …". What do I do?', 'Give both schools to the <b>same volunteer</b>. When you give one, the app tells you who has the other one, and offers to give both together if the other one is still free.'],
-    ['Where do these come from?', 'From the Phase 1 remarks, checked by the office. Same-campus and merged schools are listed in the Sheet tab <b>School links</b>; only rows marked <b>Confirmed</b> show in the app.']
+    ['A school says "Same campus or nearby" or "Merged with …". What do I do?', 'Give both schools to the <b>same volunteer</b>. These schools are on the same campus or very close by (same village), so one volunteer can visit both. When you give one, the app tells you who has the other one, and offers to give both together if the other one is still free.'],
+    ['Where do these come from?', 'From the Phase 1 remarks, checked by the office. Same-campus, nearby and merged schools are listed in the Sheet tab <b>School links</b>; only rows marked <b>Confirmed</b> show in the app.']
   ] },
   { for: 'Volunteers', title: 'Common problems and fixes', items: [
     ['I see a yellow note "tap here to load the newest page".', 'Tap it. A newer version of the app is out. If the note keeps coming back, close the app or browser tab fully and open it again.'],
