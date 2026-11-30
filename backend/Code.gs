@@ -572,7 +572,8 @@ function readAllSchools_() {
   var act = activityBySchool_();
   var names = {};                                  // v9.11: show the person's name instead of the email
   read_(tab_('Vol tab')).rows.forEach(function (r) { var e = email_(get_(r, 'Login email')); if (e && !names[e]) names[e] = String(clean_(get_(r, 'Name')) || ''); });
-  return schoolDataBase_().map(function (b) {
+  var links = schoolLinks_();
+  var list = schoolDataBase_().map(function (b) {
     var s = Object.assign({}, b), id = String(s.id);
     var st = status[id] || {};
     s.assignedTo = email_(get_(st, 'Assigned to'));
@@ -593,7 +594,41 @@ function readAllSchools_() {
     s.visits = a.visits || 0;
     s.latest = a.latest || null;
     s.alerts = a.alerts || [];          // open Pit digging / tree guard and Concern alerts (visits and calls)
+    s.links = links[id] || [];          // v9.17: confirmed same-campus / merged schools (tab "School links")
     return s;
+  });
+  var byId = {};
+  list.forEach(function (s) { byId[String(s.id)] = s; });
+  list.forEach(function (s) {
+    s.links = s.links.filter(function (l) { return byId[String(l.id)]; }).map(function (l) {
+      var o = byId[String(l.id)];
+      return { id: o.id, type: l.type, name: o.name, assignedTo: o.assignedTo, assignedName: o.assignedName };
+    });
+  });
+  return list;
+}
+// v9.17: the "School links" tab. Only rows with Status "Confirmed" are used; a link works both ways.
+function schoolLinks_() {
+  var sh = tab_('School links'), out = {};
+  if (!sh) return out;
+  read_(sh).rows.forEach(function (r) {
+    if (!/^confirmed$/i.test(String(clean_(get_(r, 'Status'))))) return;
+    var a = num_(get_(r, 'School ID')), b = num_(get_(r, 'Linked school ID'));
+    if (a === null || b === null || a === b) return;
+    var t = /merg/i.test(String(get_(r, 'Type'))) ? 'Merged' : 'Same campus';
+    [[a, b], [b, a]].forEach(function (p) {
+      var l = (out[String(p[0])] = out[String(p[0])] || []);
+      if (!l.some(function (x) { return x.id === p[1]; })) l.push({ id: p[1], type: t });
+    });
+  });
+  return out;
+}
+// For a coordinator: a linked school given to someone who is not theirs shows "Taken".
+function maskLinks_(emails, links) {
+  return (links || []).map(function (l) {
+    var c = Object.assign({}, l);
+    if (emails !== null && c.assignedTo && !emails[c.assignedTo]) { c.assignedTo = 'Taken'; c.assignedName = 'Taken'; }
+    return c;
   });
 }
 function allSchools_() {
@@ -709,6 +744,7 @@ function schoolPage_(person, id) {
     if (person.role !== 'Coordinator') throw new Error('You cannot open this school.');
     var v = JSON.parse(JSON.stringify(s0));
     v.readOnly = true;
+    v.links = maskLinks_(scopeEmails_(person), v.links);
     if (v.assignedTo && v.assignedTo !== person.email) v.assignedTo = 'Taken';
     v.first = {}; v.calls = []; v.a4 = []; v.visitsList = []; v.media = [];
     v.canVisit = false; v.canManage = false; v.isAdmin = false; v.corrFields = []; v.kinds = [];
@@ -716,6 +752,7 @@ function schoolPage_(person, id) {
     return v;
   }
   var s = JSON.parse(JSON.stringify(s0));
+  s.links = maskLinks_(scopeEmails_(person), s.links);
   var st = {};
   read_(tab_('School Status')).rows.forEach(function (r) { if (String(get_(r, 'School ID')) === String(id)) st = r; });
   var d = function (v, p) { return v instanceof Date ? ist_(v, p || 'd MMM yyyy') : clean_(v); };
@@ -785,6 +822,7 @@ function masked_(person, list) {
     var c = JSON.parse(JSON.stringify(s));
     c.mine = inScope_(emails, s);
     if (emails !== null && s.assignedTo && !c.mine) { c.assignedTo = 'Taken'; c.assignedName = 'Taken'; }
+    c.links = maskLinks_(emails, s.links);
     return c;
   });
 }
@@ -920,7 +958,7 @@ function groupList_(f, person) {
       schools: sc.map(function (s) {
         return { id: s.id, name: s.name, taluk: s.taluk, hobli: s.hobli, gp: s.gp, village: s.village, saplings: s.saplings, seeds: s.seeds,
                  activity: s.activity, assignedTo: s.assignedTo, assignedName: s.assignedName || s.assignedTo, students: s.students, lastVisit: s.lastVisit || '',
-                 notWilling: s.notWilling, caution: s.caution, mine: s.mine, alerts: s.alerts || [], notInterested: !!s.notInterested };
+                 notWilling: s.notWilling, caution: s.caution, mine: s.mine, alerts: s.alerts || [], notInterested: !!s.notInterested, links: s.links || [] };
       }),
       saplings: sc.reduce(function (t, s) { return t + (s.saplings || 0); }, 0),
       seeds: sc.reduce(function (t, s) { return t + (s.seeds || 0); }, 0),

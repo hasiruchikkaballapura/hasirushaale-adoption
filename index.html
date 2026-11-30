@@ -372,6 +372,8 @@ var WORDS = {
   caution: 'Not ready or merged: take care before assigning',
   notWilling: 'School not willing to support',
   notInterested: 'Not interested in Phase 1',
+  notInterestedMsg: 'Not interested in Phase 1. Please give this school to a core volunteer, who can gauge its willingness in Phase 2.',
+  linkedMsg: 'Give both schools to the same volunteer.',
   readOnly: 'You are only viewing this school. To work on it, give it to one of your volunteers (or to yourself) in Assignments.',
   firstTitle: 'First thing on arrival',
   firstHelp: 'At the school: take the front photo in the NoteCam app and save the school\'s current location in WhatsApp, then send both to your coordinator. You can also save them here.',
@@ -521,8 +523,17 @@ function isEditing() {
   return !!document.querySelector('#vform, #callform:not([hidden]), #updform:not([hidden]), #nwform:not([hidden]), #locreason:not([hidden]), #mpick:not([hidden])') ||
     (APP.a4files && APP.a4files.length > 0) || !!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName));
 }
+// v9.17: same-campus / merged schools (tab "School links") and not-interested schools
+function linkName(l) { return (l.type === 'Merged' ? 'Merged with ' : 'Same campus as ') + l.name + ' (Sl. ' + l.id + ')'; }
+function linkWith(l) { return l.assignedTo === 'Taken' ? 'given to another coordinator\'s volunteer' : l.assignedTo ? 'now with ' + (l.assignedName || l.assignedTo) : 'not given yet'; }
+function assignHintHtml(s) {
+  if (APP.me.role === 'Volunteer' || (!s.notInterested && !(s.links || []).length)) return '';
+  return '<div class="msg warn" id="assignhint"><b>👥 Who to give this school to</b>' +
+    (s.notInterested ? '<div style="margin-top:4px">⚠ ' + esc(WORDS.notInterestedMsg) + '</div>' : '') +
+    (s.links || []).map(function (l) { return '<div style="margin-top:4px">🔗 ' + esc(linkName(l)) + ': ' + esc(WORDS.linkedMsg) + ' <span class="small">(' + esc(linkWith(l)) + ')</span></div>'; }).join('') + '</div>';
+}
 function schoolChips(s) {
-  return (s.caution ? chip(WORDS.caution, 'warn') : '') + (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + (s.notWilling ? chip(WORDS.notWilling + (s.first && s.first.notWillingReason ? ': ' + s.first.notWillingReason : ''), 'bad') : '') + alertChips(s.alerts) +
+  return (s.caution ? chip(WORDS.caution, 'warn') : '') + (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + (s.links || []).map(function (l) { return chip('🔗 ' + linkName(l), 'warn'); }).join('') + (s.notWilling ? chip(WORDS.notWilling + (s.first && s.first.notWillingReason ? ': ' + s.first.notWillingReason : ''), 'bad') : '') + alertChips(s.alerts) +
     (s.students !== null && s.students !== undefined && s.students !== '' ? chip(fmtN(s.students) + ' students') : '') + chip(s.activity || '-') +
     (s.assignedTo === 'Taken' ? chip('Given to another volunteer') : s.assignedTo && s.assignedTo !== APP.me.email ? chip('With ' + (s.assignedName || s.assignedTo)) : !s.assignedTo ? chip('Not given yet') : '');
 }
@@ -533,6 +544,7 @@ function drawSchool(s, backHash) {
   h += '<h2>' + esc(s.name) + '</h2><div id="schoolchips">' + schoolChips(s) + '</div>';
   h += '<div class="stack" style="margin-top:12px">';
   if (s.officeNote) h += '<div class="msg warn" id="officenote"><b>📌 Notes about this school</b> <span class="small">(office and Phase 1)</span><div style="white-space:pre-line">' + esc(s.officeNote) + '</div></div>';
+  h += assignHintHtml(s);
   if (s.readOnly) {
     h += '<div class="msg">' + WORDS.readOnly + '</div><div class="card" id="detailsbox">' + detailsBox(s) + '</div></div>';
     setMain(h);
@@ -1732,8 +1744,38 @@ function patchAssigned(ids, to) {
   });
   if (APP.findRes) APP.findRes.schools.forEach(fix);
 }
-function giveSchools(ids, done) {
+function giveSchools(ids, done, checked) {
   if (!APP.giveTo) { toast('First choose the person at the top.'); var i = document.querySelector('#apick .combo-in'); if (i) i.focus(); return; }
+  // v9.17: a reminder (never a block) for not-interested and same-campus / merged schools
+  if (!checked) {
+    var all = [].concat(APP.findRes ? APP.findRes.schools : [], APP.grpRes ? [].concat.apply([], APP.grpRes.groups.map(function (g) { return g.schools; })) : []);
+    var want = ids.map(String), notes = [], extra = [];
+    all.filter(function (s) { return want.indexOf(String(s.id)) >= 0; }).forEach(function (s, k, arr) {
+      if (arr.indexOf(s) !== k) return;
+      if (s.notInterested) notes.push('⚠ <b>' + esc(s.name) + '</b>: ' + esc(WORDS.notInterestedMsg));
+      (s.links || []).forEach(function (l) {
+        if (want.indexOf(String(l.id)) >= 0 || l.assignedTo === APP.giveTo) return;
+        notes.push('🔗 <b>' + esc(s.name) + '</b>: ' + esc(linkName(l)) + ' (' + esc(linkWith(l)) + '). ' + esc(WORDS.linkedMsg));
+        if (!l.assignedTo && extra.indexOf(String(l.id)) < 0) extra.push(String(l.id));
+      });
+    });
+    if (notes.length) {
+      var m = document.createElement('div'); m.className = 'map-modal'; m.id = 'givemodal';
+      m.innerHTML = '<div class="map-note"><h3>Before you give</h3>' + notes.map(function (n) { return '<p>' + n + '</p>'; }).join('') +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;justify-content:flex-end">' +
+        (extra.length ? '<button class="btn primary" type="button" data-gm="both">Give together with the linked school' + (extra.length === 1 ? '' : 's') + '</button>' : '') +
+        '<button class="btn' + (extra.length ? '' : ' primary') + '" type="button" data-gm="give">Give anyway</button><button class="btn" type="button" data-gm="cancel">Cancel</button></div></div>';
+      document.body.appendChild(m);
+      Array.prototype.forEach.call(m.querySelectorAll('[data-gm]'), function (b) {
+        b.addEventListener('click', function () {
+          m.remove();
+          if (b.dataset.gm === 'give') giveSchools(ids, done, true);
+          else if (b.dataset.gm === 'both') giveSchools(ids.concat(extra), done, true);
+        });
+      });
+      return;
+    }
+  }
   personNote(ids.length);
   apiCall('assign', { to: APP.giveTo, schoolIds: ids }).then(function (r) {
     if (!r.ok) { toast(r.error); return; }
@@ -2323,6 +2365,11 @@ var FAQS = [
   { for: 'Volunteers', title: 'Correcting school details, photos and videos', items: [
     ['The school\'s phone number or HM name is wrong. How do I fix it?', 'Open the school and tap <b>Something wrong? Update details</b>. Write the correct value and save. Your coordinator checks it before it changes. Until then, the old value stays and the new one shows under it as <b>Proposed</b>.'],
     ['Can I share more photos, audio or videos of the school?', 'Yes. Use <b>Photos, audio and video</b> on the school\'s page. Each file can be up to 25 MB. Short videos work best.']
+  ] },
+  { for: 'Coordinators', title: 'Who to give special schools to', items: [
+    ['A school says "Not interested in Phase 1". What do I do?', 'Give it to a <b>core volunteer</b>. They can gauge the school\'s willingness in Phase 2. The school page and the Give button remind you of this.'],
+    ['A school says "Same campus as …" or "Merged with …". What do I do?', 'Give both schools to the <b>same volunteer</b>. When you give one, the app tells you who has the other one, and offers to give both together if the other one is still free.'],
+    ['Where do these come from?', 'From the Phase 1 remarks, checked by the office. Same-campus and merged schools are listed in the Sheet tab <b>School links</b>; only rows marked <b>Confirmed</b> show in the app.']
   ] },
   { for: 'Volunteers', title: 'Common problems and fixes', items: [
     ['I see a yellow note "tap here to load the newest page".', 'Tap it. A newer version of the app is out. If the note keeps coming back, close the app or browser tab fully and open it again.'],
