@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-11-28 v9.14';
+var APP_VERSION = '2026-11-30 v9.15';
 // ===== END 0.0 =====
 
 
@@ -471,10 +471,7 @@ function whoIs_(email) {
   var cache = CacheService.getScriptCache(), ck = 'who_' + email;
   try { var hit = cache.get(ck); if (hit) return JSON.parse(hit); } catch (x) { }
   var rows = read_(tab_('Vol tab')).rows;
-  var row = null;
-  for (var i = 0; i < rows.length; i++) {
-    if (email_(get_(rows[i], 'Login email')) === email) { row = rows[i]; break; }
-  }
+  var row = mainRowOf_(rows, email);   // v9.15: if the email is there twice, the Active row is used
   if (!row) {
     var e1 = new Error('The Google account ' + email + ' is not registered. Sign in with the email you gave in the volunteer sign-up form, or contact the office.');
     e1.notRegistered = true;
@@ -490,6 +487,17 @@ function whoIs_(email) {
   var person = { email: email, name: clean_(get_(row, 'Name')) || email, role: role, coordinator: email_(get_(row, 'Coordinator')) };
   try { cache.put(ck, JSON.stringify(person), 60); } catch (x2) { }
   return person;
+}
+// v9.15: a returning volunteer can have two rows (old one Inactive, new one from the Phase 2 form).
+// The first Active row with that Login email is the one used; if none is Active, the first row.
+function mainRowOf_(rows, email) {
+  var first = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (email_(get_(rows[i], 'Login email')) !== email) continue;
+    if (/^active$/i.test(String(clean_(get_(rows[i], 'Status'))))) return rows[i];
+    if (!first) first = rows[i];
+  }
+  return first;
 }
 function forgetPerson_(email) {
   try { CacheService.getScriptCache().remove('who_' + email_(email)); } catch (e) { }
@@ -1010,7 +1018,11 @@ function takeBack_(person, req) {
 // Runs every 15 minutes (trigger made in 90.7), and from setup.
 // It ONLY ADDS people who are new. It never changes or deletes a row in the Vol tab,
 // so whatever the admin changed there (Status, Role, Coordinator, Login email) stays.
-// People are matched by "Sign-up email", exactly as typed in the form.
+// v9.15: the sign-up tab is the one named in Settings TAB_SIGNUPS (since 30 Nov: "Phase 2 Registrations").
+// Each new response becomes an Active Volunteer row ("Added by" = the tab's name). If that email is already
+// in the Vol tab from before (an old row), a NEW row is still added, with a Note naming the old row:
+// the new Active row is the one used to sign in (10.2). A response whose email was already added from
+// this same tab is skipped, so nobody is added twice by the 15-minute refresh.
 function refreshVolTab() {
   touch_();
   var lock = LockService.getScriptLock();
@@ -1028,19 +1040,23 @@ function refreshVolTab() {
       return { added: 0, note: 'Sign-up tab not readable right now.' };
     }
 
-    var have = {};
+    var srcName = signups.getName();
+    var label = srcName === USER_TABS.SIGNUPS ? 'Sign-up form' : srcName;   // the old form's rows say "Sign-up form"
+    var have = {}, before = {};
     read_(vol).rows.forEach(function (r) {
-      have[email_(get_(r, 'Sign-up email'))] = true;
-      have[email_(get_(r, 'Login email'))] = true;
+      var keys = [email_(get_(r, 'Sign-up email')), email_(get_(r, 'Login email'))].filter(String);
+      var fromHere = String(clean_(get_(r, 'Added by'))) === label;
+      keys.forEach(function (k) { if (fromHere) have[k] = true; else if (!before[k]) before[k] = r._row; });
     });
 
     var add = [];
     src.rows.forEach(function (r) {
       var raw = clean_(get_(r, 'Email')) || clean_(get_(r, 'Email address'));
       var key = email_(raw);
-      if (!key || have[key]) return;                 // blank, already there, or repeated email
+      if (!key || have[key]) return;                 // blank, already added from this tab, or repeated email
       have[key] = true;
       var name = [clean_(get_(r, 'First Name')), clean_(get_(r, 'Last Name'))].filter(String).join(' ');
+      var dup = before[key] ? 'Duplicate: also registered earlier (Vol tab row ' + before[key] + '). This new row is the one used to sign in.' : '';
       add.push({
         'Login email': key,
         'Sign-up email': raw,
@@ -1048,9 +1064,9 @@ function refreshVolTab() {
         'Role': 'Volunteer',
         'Status': 'Active',
         'Coordinator': '',
-        'Note': emailWarning_(key),
+        'Note': [dup, emailWarning_(key)].filter(String).join(' '),
         'Added on': now_(),
-        'Added by': 'Sign-up form'
+        'Added by': label
       });
     });
     if (add.length) {
@@ -1128,6 +1144,8 @@ function volunteerList_(person) {
     return hit;
   };
   var remarks = remarksByVol_();
+  var used = {};   // v9.15: for an email that is in the Vol tab twice, only the row used to sign in shows the schools
+  rows.forEach(function (r) { var k = email_(get_(r, 'Login email')); if (k && !(k in used)) used[k] = mainRowOf_(rows, k)._row; });
   var signup = {};
   try {
     read_(userTab_('TAB_SIGNUPS')).rows.forEach(function (r) {
@@ -1139,6 +1157,7 @@ function volunteerList_(person) {
     return person.role === 'Admin' || isMyVolunteer_(r, person);
   }).map(function (r) {
     var login = email_(get_(r, 'Login email')), su = signup[email_(get_(r, 'Sign-up email'))] || {};
+    var main = used[login] === r._row;
     var pT = String(clean_(get_(su, 'Taluk'))), pH = String(clean_(get_(su, 'Hobli'))), pG = String(clean_(get_(su, 'Gram Panchayat')));
     var area = [pT, pH, pG].filter(String).join(' · ');
     var c = coordOf(r);
@@ -1150,16 +1169,16 @@ function volunteerList_(person) {
       status: clean_(get_(r, 'Status')) || 'Active',
       coordinator: c ? c.email : String(clean_(get_(r, 'Coordinator'))),
       coordinatorName: c ? c.name : String(clean_(get_(r, 'Coordinator'))),
-      visited: visited[login] || 0,
-      remarks: remarks[login] || [],
-      note: clean_(get_(r, 'Note')),
+      visited: main ? visited[login] || 0 : 0,
+      remarks: main ? remarks[login] || [] : [],
+      note: clean_(get_(r, 'Note')) + (main ? '' : (clean_(get_(r, 'Note')) ? ' · ' : '') + 'Older row: the Active row with this email is used'),
       phone: String(clean_(get_(su, 'Calling Number')) || clean_(get_(su, 'WhatsApp Number')) || ''),
       centre: clean_(get_(su, 'Local Isha Center Name')),
       wants: clean_(get_(su, 'No. of Schools you wish to Adopt')),
       area: area, pTaluk: pT, pHobli: pH, pGp: pG,
-      schools: counts[login] || 0,
-      schoolNames: names[login] || [],
-      schoolList: list[login] || []
+      schools: main ? counts[login] || 0 : 0,
+      schoolNames: main ? names[login] || [] : [],
+      schoolList: main ? list[login] || [] : []
     };
   }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
 }
