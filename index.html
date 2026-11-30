@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-11-30 v9.16">
+<meta name="app-version" content="2026-11-30 v9.17">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -371,6 +371,7 @@ var WORDS = {
   noOwnSchools: 'You have no schools of your own. This tab shows only the schools you adopt yourself. Your volunteers\' schools are in the Coordinator tab.',
   caution: 'Not ready or merged: take care before assigning',
   notWilling: 'School not willing to support',
+  notInterested: 'Not interested in Phase 1',
   readOnly: 'You are only viewing this school. To work on it, give it to one of your volunteers (or to yourself) in Assignments.',
   firstTitle: 'First thing on arrival',
   firstHelp: 'At the school: take the front photo in the NoteCam app and save the school\'s current location in WhatsApp, then send both to your coordinator. You can also save them here.',
@@ -521,7 +522,7 @@ function isEditing() {
     (APP.a4files && APP.a4files.length > 0) || !!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName));
 }
 function schoolChips(s) {
-  return (s.caution ? chip(WORDS.caution, 'warn') : '') + (s.notWilling ? chip(WORDS.notWilling + (s.first && s.first.notWillingReason ? ': ' + s.first.notWillingReason : ''), 'bad') : '') + alertChips(s.alerts) +
+  return (s.caution ? chip(WORDS.caution, 'warn') : '') + (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + (s.notWilling ? chip(WORDS.notWilling + (s.first && s.first.notWillingReason ? ': ' + s.first.notWillingReason : ''), 'bad') : '') + alertChips(s.alerts) +
     (s.students !== null && s.students !== undefined && s.students !== '' ? chip(fmtN(s.students) + ' students') : '') + chip(s.activity || '-') +
     (s.assignedTo === 'Taken' ? chip('Given to another volunteer') : s.assignedTo && s.assignedTo !== APP.me.email ? chip('With ' + (s.assignedName || s.assignedTo)) : !s.assignedTo ? chip('Not given yet') : '');
 }
@@ -531,7 +532,7 @@ function drawSchool(s, backHash) {
   var h = '<button class="btn sm back" type="button" id="back">← Back</button>';
   h += '<h2>' + esc(s.name) + '</h2><div id="schoolchips">' + schoolChips(s) + '</div>';
   h += '<div class="stack" style="margin-top:12px">';
-  if (s.officeNote) h += '<div class="msg warn" id="officenote"><b>📌 Note from the office</b><div style="white-space:pre-line">' + esc(s.officeNote) + '</div></div>';
+  if (s.officeNote) h += '<div class="msg warn" id="officenote"><b>📌 Notes about this school</b> <span class="small">(office and Phase 1)</span><div style="white-space:pre-line">' + esc(s.officeNote) + '</div></div>';
   if (s.readOnly) {
     h += '<div class="msg">' + WORDS.readOnly + '</div><div class="card" id="detailsbox">' + detailsBox(s) + '</div></div>';
     setMain(h);
@@ -1782,7 +1783,7 @@ function runGroups() {
     if (!res.ok) { document.getElementById('flist').innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
     APP.grpRes = res; APP.findRes = null;
     document.getElementById('ffsel').innerHTML = '<select data-g="taluk"><option value="">All taluks</option>' + res.taluks.map(function (t) { return '<option' + (t === GRP.taluk ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>' +
-      '<select data-g="show">' + [['free', 'Free groups'], ['partly', 'Partly given'], ['given', 'Fully given'], ['visited', 'With a visited school'], ['notvisited', 'Given, no school visited yet'], ['all', 'All groups']].map(function (x) { return '<option value="' + x[0] + '"' + (GRP.show === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>';
+      '<select data-g="show">' + [['free', 'Free groups'], ['partly', 'Partly given'], ['given', 'Fully given'], ['visited', 'With a visited school'], ['notvisited', 'Given, no school visited yet'], ['notinterested', 'With a school not interested in Phase 1'], ['all', 'All groups']].map(function (x) { return '<option value="' + x[0] + '"' + (GRP.show === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>';
     Array.prototype.forEach.call(ff.querySelectorAll('select[data-g]'), function (el) {
       el.addEventListener('change', function () { GRP[el.dataset.g] = el.value; GRP.limit = 25; document.getElementById('flist').innerHTML = '<p class="small">Loading…</p>'; runGroups(); });
     });
@@ -1805,7 +1806,7 @@ function drawGroups() {
         '<span class="small">' + esc([s.village, s.gp, s.hobli, s.taluk].filter(String).join(' · ')) + ' · ' + esc(s.activity) + '</span> ' +
         (s.students !== null && s.students !== undefined && s.students !== '' ? chip(fmtN(s.students) + ' students') : '') +
         (s.assignedTo ? chip(s.assignedTo === 'Taken' ? 'Taken' : 'With ' + (s.assignedName || s.assignedTo), 'good') : chip('Free')) + (s.lastVisit ? chip('Visited ' + niceDate(s.lastVisit), 'good') : '') +
-        (s.notWilling ? chip(WORDS.notWilling, 'bad') : '') + alertChips(s.alerts) + (s.caution ? chip('Not ready or merged', 'warn') : '') + '</div>';
+        (s.notWilling ? chip(WORDS.notWilling, 'bad') : '') + (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + alertChips(s.alerts) + (s.caution ? chip('Not ready or merged', 'warn') : '') + '</div>';
     });
     h += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
       (free.length ? '<button class="btn sm primary" type="button" data-give="' + free.join(',') + '">Give ' + (free.length === g.schools.length ? 'this group' : 'the ' + free.length + ' free school' + (free.length === 1 ? '' : 's')) + '</button>' : '') +
@@ -1829,7 +1830,7 @@ function runFind() {
       '<select data-f="taluk">' + opt(res.taluks, FIND.taluk, 'All taluks') + '</select>' +
       '<select data-f="hobli">' + opt(res.hoblis, FIND.hobli, 'All hoblis') + '</select>' +
       '<select data-f="gp">' + opt(res.gps, FIND.gp, 'All GPs') + '</select>' +
-      '<select data-f="show">' + [['', 'All schools'], ['free', 'Not given'], ['assigned', 'Given'], ['mine', APP.me.role === 'Admin' ? 'Given (any)' : 'My volunteers\''], ['visited', 'Visited'], ['notvisited', 'Given, not visited yet'], ['notwilling', 'Not willing'], ['caution', 'Not ready or merged']]
+      '<select data-f="show">' + [['', 'All schools'], ['free', 'Not given'], ['assigned', 'Given'], ['mine', APP.me.role === 'Admin' ? 'Given (any)' : 'My volunteers\''], ['visited', 'Visited'], ['notvisited', 'Given, not visited yet'], ['notwilling', 'Not willing'], ['notinterested', 'Not interested in Phase 1'], ['caution', 'Not ready or merged']]
         .map(function (x) { return '<option value="' + x[0] + '"' + (FIND.show === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>';
     Array.prototype.forEach.call(ff.querySelectorAll('select[data-f]'), function (el) {
       el.addEventListener('change', function () {
@@ -1853,7 +1854,7 @@ function drawFind() {
   res.schools.forEach(function (s) {
     var given = [s.saplings ? fmtN(s.saplings) + ' saplings' : '', s.seeds ? fmtN(s.seeds) + ' seeds' : ''].filter(String).join(' + ');
     h += '<tr><td><input type="checkbox" data-tick="' + s.id + '" aria-label="Tick"></td><td class="n">' + s.id + '</td><td><button class="link" type="button" data-open="' + s.id + '"><b>' + esc(s.name) + '</b></button><div class="small">' + esc(s.udise) + '</div>' +
-      (s.caution ? chip(/not ready/i.test(s.activity) ? 'Not ready' : 'Merged', 'warn') : '') + (s.notWilling ? chip(WORDS.notWilling, 'bad') : '') + alertChips(s.alerts) + '</td>' +
+      (s.notInterested ? chip(WORDS.notInterested, 'bad') : '') + (s.caution ? chip(/not ready/i.test(s.activity) ? 'Not ready' : 'Merged', 'warn') : '') + (s.notWilling ? chip(WORDS.notWilling, 'bad') : '') + alertChips(s.alerts) + '</td>' +
       '<td>' + esc(s.taluk) + '<div class="small">' + esc([s.hobli, s.gp, s.village].join(' · ')) + '</div></td>' +
       '<td class="n">' + fmtN(s.students) + '</td><td>' + esc(given || '-') + '</td><td>' + esc(s.assignedName || s.assignedTo || '-') +
       (s.lastVisit ? '<div>' + chip('Visited ' + niceDate(s.lastVisit), 'good') + '</div>' : '') + '</td></tr>';

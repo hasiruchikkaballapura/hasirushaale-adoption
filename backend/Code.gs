@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-11-30 v9.16';
+var APP_VERSION = '2026-11-30 v9.17';
 // ===== END 0.0 =====
 
 
@@ -552,7 +552,8 @@ function schoolDataBase_() {
       saplings: num_(get_(r, 'Saplings Count')) || 0,
       seeds: num_(get_(r, 'Seeds Count')) || 0,
       species: String(clean_(get_(r, 'Species & Qty')) || clean_(get_(r, 'Species & Qty / Remarks'))),   // either heading works
-      officeNote: String(clean_(get_(r, 'Remarks'))),     // the office's note to volunteers (column "Remarks" in School Data)
+      officeNote: String(get_(r, 'Remarks') || '').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').trim().replace(/^[-–]$/, ''),   // v9.17: keeps line breaks     // the office's note to volunteers (column "Remarks" in School Data)
+      notInterested: /not interested in phase 1/i.test(String(get_(r, 'Remarks'))),   // v9.17: Phase 1 remark marked "Not interested"
       firstVisit: visit instanceof Date ? ist_(visit, 'd MMM yyyy') : String(clean_(visit)),
       firstVol: String(clean_(get_(r, 'Volunteer Name'))),
       firstVolPhone: String(clean_(get_(r, 'Volunteer Number'))),   // v9.9: added by hand to School Data (blank if the column is not there)
@@ -560,7 +561,7 @@ function schoolDataBase_() {
       groupNo: num_(group.replace(/\D/g, '')),
       caution: /not ready/i.test(activity) || /merged/i.test(schoolStatus)
     };
-  }).filter(function (s) { return s.id !== null; });
+  }).filter(function (s) { return s.id !== null && !/not\s*found/i.test(s.status); });   // v9.17: Status "Not found" in School Data hides the school
   cachePutBig_(key, list, SCHOOL_CACHE_SECONDS);
   return list;
 }
@@ -632,6 +633,7 @@ function findSchools_(f, person) {
     if (f.show === 'assigned' && !s.assignedTo) return false;
     if (f.show === 'caution' && !s.caution) return false;
     if (f.show === 'notwilling' && !s.notWilling) return false;
+    if (f.show === 'notinterested' && !s.notInterested) return false;          // v9.17
     if (f.show === 'mine' && !s.mine) return false;
     if (f.show === 'visited' && !s.lastVisit) return false;                     // v9.11
     if (f.show === 'notvisited' && (!s.assignedTo || s.lastVisit)) return false;   // given, not visited yet
@@ -918,7 +920,7 @@ function groupList_(f, person) {
       schools: sc.map(function (s) {
         return { id: s.id, name: s.name, taluk: s.taluk, hobli: s.hobli, gp: s.gp, village: s.village, saplings: s.saplings, seeds: s.seeds,
                  activity: s.activity, assignedTo: s.assignedTo, assignedName: s.assignedName || s.assignedTo, students: s.students, lastVisit: s.lastVisit || '',
-                 notWilling: s.notWilling, caution: s.caution, mine: s.mine, alerts: s.alerts || [] };
+                 notWilling: s.notWilling, caution: s.caution, mine: s.mine, alerts: s.alerts || [], notInterested: !!s.notInterested };
       }),
       saplings: sc.reduce(function (t, s) { return t + (s.saplings || 0); }, 0),
       seeds: sc.reduce(function (t, s) { return t + (s.seeds || 0); }, 0),
@@ -930,6 +932,7 @@ function groupList_(f, person) {
     if (f.taluk && g.taluk !== f.taluk) return false;
     if (f.show === 'visited') { if (!g.visited) return false; }                                  // v9.11: groups with a visited school
     else if (f.show === 'notvisited') { if (!g.given || g.visited) return false; }               // given, none visited yet
+    else if (f.show === 'notinterested') { if (!g.schools.some(function (s) { return s.notInterested; })) return false; }   // v9.17
     else if (f.show && f.show !== 'all' && g.state !== f.show) return false;
     if (q) {
       if (qn) return g.no === Number(qn[1]);
