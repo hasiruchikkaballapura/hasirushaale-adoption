@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-11-30 v9.15';
+var APP_VERSION = '2026-11-30 v9.16';
 // ===== END 0.0 =====
 
 
@@ -1172,7 +1172,7 @@ function volunteerList_(person) {
       visited: main ? visited[login] || 0 : 0,
       remarks: main ? remarks[login] || [] : [],
       note: clean_(get_(r, 'Note')) + (main ? '' : (clean_(get_(r, 'Note')) ? ' · ' : '') + 'Older row: the Active row with this email is used'),
-      phone: String(clean_(get_(su, 'Calling Number')) || clean_(get_(su, 'WhatsApp Number')) || ''),
+      phone: phoneOf_(su),
       centre: clean_(get_(su, 'Local Isha Center Name')),
       wants: clean_(get_(su, 'No. of Schools you wish to Adopt')),
       area: area, pTaluk: pT, pHobli: pH, pGp: pG,
@@ -1181,6 +1181,11 @@ function volunteerList_(person) {
       schoolList: main ? list[login] || [] : []
     };
   }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+}
+// v9.16: the Phase 2 form's Calling Number may say "Same as WhatsApp number": then the WhatsApp number is shown.
+function phoneOf_(su) {
+  var call = String(clean_(get_(su, 'Calling Number')) || ''), wa = String(clean_(get_(su, 'WhatsApp Number')) || '');
+  return /\d{5}/.test(call.replace(/\D/g, '')) ? call : (wa || (/same/i.test(call) ? '' : call));
 }
 // ===== END 40.3 =====
 
