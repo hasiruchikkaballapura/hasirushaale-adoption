@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-02 v9.19';
+var APP_VERSION = '2026-12-02 v9.20';
 // ===== END 0.0 =====
 
 
@@ -1014,6 +1014,12 @@ function assignSchools_(person, req) {
   if (person.role === 'Coordinator' && to !== person.email && !isMyVolunteer_(volRow, person)) throw new Error('You can give schools only to your own volunteers.');
   var ids = (req.schoolIds || []).map(String);
   if (!ids.length) throw new Error('Choose at least one school.');
+  var sup = email_(req.support);   // v9.20: optional supporting volunteer, given together with the schools
+  if (sup) {
+    if (sup === to) throw new Error('The supporting volunteer must be a different person.');
+    personRowFor_(person, sup, 'supporting volunteer');
+    needPairColumns_();
+  }
   var all = allSchools_(), byId = {};
   all.forEach(function (s) { byId[String(s.id)] = s; });
   var give = {}, skipped = [];
@@ -1023,11 +1029,12 @@ function assignSchools_(person, req) {
     if (s.assignedTo === to) { skipped.push(s.name + ' (already with this person)'); return; }
     if (person.role === 'Coordinator' && s.assignedTo) { skipped.push(s.name + ' (already given)'); return; }
     give[id] = { 'Assigned to': to, 'Assigned on': now_(), 'Assigned by': person.email };
-    if (s.supportTo === to) give[id]['Supporting volunteer'] = '';   // v9.19: cannot be their own partner
+    if (sup) { give[id]['Supporting volunteer'] = sup; give[id]['Supporting on'] = now_(); give[id]['Supporting by'] = person.email; }
+    else if (s.supportTo === to) give[id]['Supporting volunteer'] = '';   // v9.19: cannot be their own partner
   });
   var n = setStatusMany_(give);
-  if (n) log_(person.email, 'Schools given', n + ' to ' + to + ': ' + Object.keys(give).join(', '));
-  return { ok: true, given: n, skipped: skipped, ids: Object.keys(give) };
+  if (n) log_(person.email, 'Schools given', n + ' to ' + to + (sup ? ' (supporting: ' + sup + ')' : '') + ': ' + Object.keys(give).join(', '));
+  return { ok: true, given: n, skipped: skipped, ids: Object.keys(give), support: sup };
 }
 // Writes values for many schools at once (one read of School Status). Returns how many schools were written.
 function setStatusMany_(byId) {

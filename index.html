@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-02 v9.19">
+<meta name="app-version" content="2026-12-02 v9.20">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1820,7 +1820,8 @@ function screenAssign() {
   var isAdmin = APP.me.role === 'Admin';
   if (!isAdmin && !FIND.show) FIND.show = 'free';
   APP.assignMode = APP.assignMode || 'groups';
-  setMain(subTabs() + '<h2>Assignments</h2><div class="bar" id="apick"><span class="small">Loading people…</span></div><div id="anote"></div><div id="apref"></div>' +
+  setMain(subTabs() + '<h2>Assignments</h2><div class="bar" id="apick"><span class="small">Loading people…</span></div><div id="anote"></div>' +
+    '<div class="bar" id="aspick"></div><div id="asnote"></div><div id="apref"></div>' +   // v9.20: supporting volunteer, given together
     '<div class="subtabs" style="margin-top:8px"><button type="button" data-mode="groups" aria-selected="' + (APP.assignMode === 'groups') + '">By group (Vol 1, Vol 2 …)</button>' +
     '<button type="button" data-mode="one" aria-selected="' + (APP.assignMode === 'one') + '">One by one</button></div>' +
     '<div class="filters" id="ff"></div><div id="flist"><p class="small">Loading…</p></div>');
@@ -1842,11 +1843,28 @@ function screenAssign() {
     APP.people = people;
     personCombo('apick', people, APP.giveTo, function (email) { APP.giveTo = email; personNote(0); prefBar(); if (APP.usePref) runAssign(); }, 'Give schools to');
     personNote(0); prefBar();
+    supPicker();
     if (APP.usePref && prefOf()) runAssign();
   });
   runAssign();
 }
 function runAssign() { if (APP.assignMode === 'groups') runGroups(); else runFind(); }
+// v9.20: "Supporting volunteer (optional)" under "Give schools to". Both stay chosen until changed, so a pair can be
+// given several schools, then either person changed and more schools given. Same rights for both volunteers.
+function supPicker() {
+  personCombo('aspick', APP.people || [], APP.giveSup || '', function (email) { APP.giveSup = email; supNote(); }, 'Supporting volunteer (optional)');
+  supNote();
+}
+function supNote() {
+  var box = document.getElementById('asnote'); if (!box) return;
+  var p = (APP.people || []).filter(function (v) { return v.email === APP.giveSup; })[0];
+  if (!p) { box.innerHTML = '<p class="small">Choose a supporting volunteer to send a pair: the schools you give go to both of them. Leave it empty for one volunteer.</p>'; return; }
+  box.innerHTML = '<p class="small">🤝 Schools you give now also go to <b>' + esc(p.name) + '</b> as the supporting volunteer' +
+    (p.dates && (p.dates.length || p.datesChanged) ? ' · 📅 Available: ' + esc(datesText(p.dates) || 'not available') : '') +
+    (APP.giveSup === APP.giveTo ? ' <span class="chip warn">Same person as above: choose a different one.</span>' : '') +
+    ' <button class="btn sm" type="button" id="asclear">No supporting volunteer</button></p>';
+  document.getElementById('asclear').addEventListener('click', function () { APP.giveSup = ''; supPicker(); });
+}
 // the chosen person's preferred area (null when they gave none)
 function prefOf() {
   var p = (APP.people || []).filter(function (v) { return v.email === APP.giveTo; })[0];
@@ -1929,12 +1947,25 @@ function giveSchools(ids, done, checked) {
       return;
     }
   }
+  if (APP.giveSup && APP.giveSup === APP.giveTo) { toast('The supporting volunteer must be a different person.'); return; }
   personNote(ids.length);
-  apiCall('assign', { to: APP.giveTo, schoolIds: ids }).then(function (r) {
+  apiCall('assign', { to: APP.giveTo, schoolIds: ids, support: APP.giveSup || '' }).then(function (r) {
     if (!r.ok) { toast(r.error); return; }
-    toast(r.given + ' school' + (r.given === 1 ? '' : 's') + ' given.' + (r.skipped.length ? ' Not given: ' + r.skipped.join('; ') : ''));
+    var supP = (APP.people || []).filter(function (v) { return v.email === r.support; })[0];
+    toast(r.given + ' school' + (r.given === 1 ? '' : 's') + ' given' + (supP ? ' (supporting: ' + supP.name + ')' : '') + '.' + (r.skipped.length ? ' Not given: ' + r.skipped.join('; ') : ''));
     (APP.people || []).forEach(function (v) { if (v.email === APP.giveTo) v.schools += r.given; });
     patchAssigned(r.ids || [], APP.giveTo);
+    var toP = (APP.people || []).filter(function (v) { return v.email === APP.giveTo; })[0], gset = {};
+    (r.ids || []).forEach(function (i) { gset[String(i)] = true; });
+    [].concat(APP.findRes ? APP.findRes.schools : [], APP.grpRes ? [].concat.apply([], APP.grpRes.groups.map(function (g) { return g.schools; })) : []).forEach(function (x) {
+      if (gset[String(x.id)]) x.assignedName = toP ? toP.name.replace(/ \(me\)$/, '') : APP.giveTo;   // the name, not the email
+    });
+    if (r.support) {
+      var set = {}; (r.ids || []).forEach(function (i) { set[String(i)] = true; });
+      [].concat(APP.findRes ? APP.findRes.schools : [], APP.grpRes ? [].concat.apply([], APP.grpRes.groups.map(function (g) { return g.schools; })) : []).forEach(function (x) {
+        if (set[String(x.id)]) { x.supportTo = r.support; x.supportName = supP ? supP.name.replace(/ \(me\)$/, '') : r.support; }
+      });
+    }
     if (APP.giveTo === APP.me.email) APP.mySchools = null;
     personNote(0); warmSoon();
     done();
@@ -2655,7 +2686,7 @@ var FAQS = [
   { for: 'Coordinators', title: 'Who to give special schools to', items: [
     ['A school says "Not interested in Phase 1". What do I do?', 'Give it to a <b>core volunteer</b>. They can gauge the school\'s willingness in Phase 2. The school page and the Give button remind you of this.'],
     ['A school says "Same campus or nearby" or "Merged with …". What do I do?', 'Give both schools to the <b>same volunteer</b>. These schools are on the same campus or very close by (same village), so one volunteer can visit both. When you give one, the app tells you who has the other one, and offers to give both together if the other one is still free.'],
-    ['How do I send a pair of volunteers to a school, or move a school to another volunteer?', 'In Assignments (or on the school page, or in a volunteer\'s school list) tap <b>🤝 Add partner</b> to add a supporting volunteer, or <b>Reassign</b> to move the school straight to another volunteer. Reassign also asks whether to keep, change or remove the supporting volunteer. A call alert "Date not suitable" has its own <b>Reassign</b> button.'],
+    ['How do I send a pair of volunteers to a school, or move a school to another volunteer?', 'In Assignments choose <b>Give schools to</b> and, under it, <b>Supporting volunteer (optional)</b>: every school you then give goes to both. Both stay chosen, so you can give a few schools, change either person, and give more. For a school already given, tap <b>🤝 Add partner</b> to add a supporting volunteer, or <b>Reassign</b> to move the school straight to another volunteer. Reassign also asks whether to keep, change or remove the supporting volunteer. A call alert "Date not suitable" has its own <b>Reassign</b> button.'],
     ['Where do I see which dates my volunteers are available?', 'In <b>Volunteers</b>: the last column shows the dates from the Phase 2 form (Day visit dates, or every day of an Ashram stay). Use <b>Available on</b> to list only the volunteers free on one date. Open a volunteer and tap <b>Change dates</b> to correct them; the form\'s dates stay visible and the change shows who made it.'],
     ['Where do these come from?', 'From the Phase 1 remarks, checked by the office. Same-campus, nearby and merged schools are listed in the Sheet tab <b>School links</b>; only rows marked <b>Confirmed</b> show in the app.']
   ] },
