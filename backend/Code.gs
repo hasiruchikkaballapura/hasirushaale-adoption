@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-11-30 v9.18';
+var APP_VERSION = '2026-12-02 v9.19';
 // ===== END 0.0 =====
 
 
@@ -153,12 +153,14 @@ var USER_TABS = {
 // heading, never by position, so a column can be moved without breaking anything.
 var APP_TABS = {
   'Vol tab': ['Login email', 'Sign-up email', 'Name', 'Role', 'Status', 'Coordinator', 'Note',
-              'Added on', 'Added by', 'Changed on', 'Changed by'],
+              'Added on', 'Added by', 'Changed on', 'Changed by',
+              'Available dates (changed)', 'Dates changed by', 'Dates changed on'],   // v9.19: dates changed by a coordinator (blank = the form's dates)
   'School Status': ['School ID', 'UDISE Code', 'School Name', 'Assigned to', 'Assigned on', 'Assigned by',
                     'Not willing', 'Not willing reason', 'Not willing by', 'Not willing on',
                     'Book given', 'Book date', 'Book by',
                     'Front photo link', 'Front photo date', 'Front photo by',
-                    'Location link', 'Latitude', 'Longitude', 'Location date', 'Location by'],
+                    'Location link', 'Latitude', 'Longitude', 'Location date', 'Location by',
+                    'Supporting volunteer', 'Supporting on', 'Supporting by'],   // v9.19: the second volunteer of a pair
   'Locations': ['School ID', 'Date', 'Location link', 'Latitude', 'Longitude', 'Reason for change', 'By', 'Method'],
   'Calls': ['Call ID', 'School ID', 'Call date', 'Volunteer', 'Who did you speak to', 'Who (other)',
             'How did the call go', 'How (other)', 'School not willing', 'Notes', 'Next visit planned',
@@ -579,6 +581,8 @@ function readAllSchools_() {
     s.assignedTo = email_(get_(st, 'Assigned to'));
     s.assignedName = s.assignedTo ? (names[s.assignedTo] || s.assignedTo) : '';
     s.assignedOn = get_(st, 'Assigned on') instanceof Date ? ist_(get_(st, 'Assigned on'), 'd MMM yyyy') : '';
+    s.supportTo = email_(get_(st, 'Supporting volunteer'));                 // v9.19: supporting volunteer (pair)
+    s.supportName = s.supportTo ? (names[s.supportTo] || s.supportTo) : '';
     s.notWilling = /^y/i.test(String(clean_(get_(st, 'Not willing'))));
     s.bookGiven = String(clean_(get_(st, 'Book given')));
     s.frontPhoto = String(clean_(get_(st, 'Front photo link')));
@@ -602,7 +606,7 @@ function readAllSchools_() {
   list.forEach(function (s) {
     s.links = s.links.filter(function (l) { return byId[String(l.id)]; }).map(function (l) {
       var o = byId[String(l.id)];
-      return { id: o.id, type: l.type, name: o.name, assignedTo: o.assignedTo, assignedName: o.assignedName };
+      return { id: o.id, type: l.type, name: o.name, assignedTo: o.assignedTo, assignedName: o.assignedName, supportTo: o.supportTo };
     });
   });
   return list;
@@ -628,6 +632,7 @@ function maskLinks_(emails, links) {
   return (links || []).map(function (l) {
     var c = Object.assign({}, l);
     if (emails !== null && c.assignedTo && !emails[c.assignedTo]) { c.assignedTo = 'Taken'; c.assignedName = 'Taken'; }
+    if (emails !== null && c.supportTo && !emails[c.supportTo]) c.supportTo = 'Taken';
     return c;
   });
 }
@@ -643,8 +648,10 @@ function clearSchoolsCache_() { cacheDrop_(cacheKey_('schools')); }
 // ===== END 20.1 =====
 
 // ===== START 20.2 Schools of one person =====
+// v9.19: also the schools where the person is the supporting volunteer (support: true)
 function schoolsOf_(email) {
-  return allSchools_().filter(function (s) { return s.assignedTo === email; })
+  return allSchools_().filter(function (s) { return s.assignedTo === email || s.supportTo === email; })
+    .map(function (s) { return Object.assign({}, s, { support: s.assignedTo !== email }); })
     .sort(function (a, b) { return a.id - b.id; });
 }
 // ===== END 20.2 =====
@@ -693,17 +700,18 @@ function findSchools_(f, person) {
 // ===== START 20.4 Who may open a school =====
 // Volunteer: own schools. Coordinator: own schools and those of their volunteers. Admin: all.
 // (A coordinator may also LOOK at any other school, read only: see 20.6.)
+// v9.19: the supporting volunteer of a pair may open the school too (and their coordinator).
 function canSee_(person, school) {
   if (person.role === 'Admin') return true;
-  if (school.assignedTo === person.email) return true;
-  if (person.role === 'Coordinator' && school.assignedTo) {
-    var rows = read_(tab_('Vol tab')).rows;
-    for (var i = 0; i < rows.length; i++) {
-      if (email_(get_(rows[i], 'Login email')) === school.assignedTo) return isMyVolunteer_(rows[i], person);
-    }
+  if (school.assignedTo === person.email || (school.supportTo && school.supportTo === person.email)) return true;
+  if (person.role === 'Coordinator') {
+    var emails = scopeEmails_(person);
+    return !!((school.assignedTo && emails[school.assignedTo]) || (school.supportTo && emails[school.supportTo]));
   }
   return false;
 }
+// v9.19: the two volunteers of a school (main and supporting)
+function isPairOf_(email, school) { return !!email && (school.assignedTo === email || school.supportTo === email); }
 // The Coordinator column may hold the coordinator's email or name (either works).
 function isMyVolunteer_(volRow, person) {
   var v = String(clean_(get_(volRow, 'Coordinator'))).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -746,6 +754,7 @@ function schoolPage_(person, id) {
     v.readOnly = true;
     v.links = maskLinks_(scopeEmails_(person), v.links);
     if (v.assignedTo && v.assignedTo !== person.email) v.assignedTo = 'Taken';
+    if (v.supportTo && v.supportTo !== person.email) { v.supportTo = 'Taken'; v.supportName = 'Taken'; }
     v.first = {}; v.calls = []; v.a4 = []; v.visitsList = []; v.media = [];
     v.canVisit = false; v.canManage = false; v.isAdmin = false; v.corrFields = []; v.kinds = [];
     v.lists = { callWho: [], callHow: [] };
@@ -786,7 +795,8 @@ function schoolPage_(person, id) {
   s.visitsList = visitsOf_(person, id);
   s.media = mediaOf_(id);
   s.canVisit = visitAllowed_(person, s);
-  s.canManage = person.role === 'Admin' || (person.role === 'Coordinator' && s.assignedTo !== person.email && canSee_(person, s));
+  s.canManage = person.role === 'Admin' || (person.role === 'Coordinator' && !!s.assignedTo && s.assignedTo !== person.email && inMainScope_(scopeEmails_(person), s));
+  s.partnerVisits = isPairOf_(person.email, s);   // v9.19: the page warns if the partner already filled the form
   s.isAdmin = person.role === 'Admin';
   s.corrFields = CORR_FIELDS.map(function (f) { return { key: f[0], label: f[2], prop: f[1] }; });
   if (s.assignedTo) {
@@ -812,7 +822,12 @@ function scopeEmails_(person) {
   }
   return mine;
 }
+// v9.19: a school is in scope through its main OR its supporting volunteer (to see it);
+// changing who has it (take back, reassign, partner) needs the MAIN volunteer in scope.
 function inScope_(emails, school) {
+  return emails === null || (!!school.assignedTo && !!emails[school.assignedTo]) || (!!school.supportTo && !!emails[school.supportTo]);
+}
+function inMainScope_(emails, school) {
   return emails === null || (!!school.assignedTo && !!emails[school.assignedTo]);
 }
 // For a coordinator: schools given to people who are not theirs show "Taken" instead of the email.
@@ -821,7 +836,9 @@ function masked_(person, list) {
   return list.map(function (s) {
     var c = JSON.parse(JSON.stringify(s));
     c.mine = inScope_(emails, s);
-    if (emails !== null && s.assignedTo && !c.mine) { c.assignedTo = 'Taken'; c.assignedName = 'Taken'; }
+    c.mineMain = inMainScope_(emails, s);
+    if (emails !== null && s.assignedTo && !c.mineMain) { c.assignedTo = 'Taken'; c.assignedName = 'Taken'; }
+    if (emails !== null && s.supportTo && !emails[s.supportTo]) { c.supportTo = 'Taken'; c.supportName = 'Taken'; }
     c.links = maskLinks_(emails, s.links);
     return c;
   });
@@ -1006,6 +1023,7 @@ function assignSchools_(person, req) {
     if (s.assignedTo === to) { skipped.push(s.name + ' (already with this person)'); return; }
     if (person.role === 'Coordinator' && s.assignedTo) { skipped.push(s.name + ' (already given)'); return; }
     give[id] = { 'Assigned to': to, 'Assigned on': now_(), 'Assigned by': person.email };
+    if (s.supportTo === to) give[id]['Supporting volunteer'] = '';   // v9.19: cannot be their own partner
   });
   var n = setStatusMany_(give);
   if (n) log_(person.email, 'Schools given', n + ' to ' + to + ': ' + Object.keys(give).join(', '));
@@ -1041,14 +1059,79 @@ function takeBack_(person, req) {
   ids.forEach(function (id) {
     var s = byId[id];
     if (!s || !s.assignedTo) { skipped.push((s ? s.name : id) + ' (not given)'); return; }
-    if (!inScope_(emails, s)) { skipped.push(s.name + ' (not your volunteer\'s)'); return; }
-    back[id] = { 'Assigned to': '', 'Assigned on': '', 'Assigned by': '' };
+    if (!inMainScope_(emails, s)) { skipped.push(s.name + ' (not your volunteer\'s)'); return; }
+    back[id] = { 'Assigned to': '', 'Assigned on': '', 'Assigned by': '', 'Supporting volunteer': '', 'Supporting on': '', 'Supporting by': '' };   // v9.19: the pair is cleared too
   });
   var n = setStatusMany_(back);
   if (n) log_(person.email, 'Schools taken back', Object.keys(back).join(', '));
   return { ok: true, taken: n, skipped: skipped, ids: Object.keys(back) };
 }
 // ===== END 30.3 =====
+
+// ===== START 30.4 Reassign and supporting volunteer (v9.19) =====
+// Reassign: the school moves straight to another volunteer (no "take back" first).
+//   req: schoolIds, to (new main volunteer), support: 'keep' | 'clear' | an email (new supporting volunteer),
+//        alertId (optional: the call alert "date not suitable" is marked done).
+// Supporting volunteer: the second volunteer of a pair; the school shows in their list too and they can do
+//   everything the main volunteer can. req: schoolIds, support: an email, or '' to remove.
+// Admin: any school, anyone. Coordinator: schools of their own volunteers (main), only to their own volunteers (or themselves).
+function personRowFor_(person, email, what) {
+  var row = null;
+  read_(tab_('Vol tab')).rows.forEach(function (r) { if (!row && email_(get_(r, 'Login email')) === email) row = r; });
+  if (!row) throw new Error(email + ' is not in the Vol tab.');
+  if (person.role === 'Coordinator' && email !== person.email && !isMyVolunteer_(row, person)) throw new Error('You can choose only your own volunteers' + (what ? ' as ' + what : '') + '.');
+  return row;
+}
+function needPairColumns_() {
+  if (read_(tab_('School Status')).head.indexOf('Supporting volunteer') < 0) throw new Error('Run setupAll once (adds the "Supporting volunteer" columns to the School Status tab).');
+}
+function reassign_(person, req) {
+  need_(person, 'Coordinator');
+  var to = email_(req.to);
+  if (!to) throw new Error('Choose the new volunteer.');
+  personRowFor_(person, to, 'the new volunteer');
+  var sup = req.support === undefined || req.support === null ? 'keep' : String(req.support);
+  if (sup !== 'keep' && sup !== 'clear') { sup = email_(sup); personRowFor_(person, sup, 'supporting volunteer'); if (sup === to) throw new Error('The supporting volunteer must be a different person.'); }
+  if (sup !== 'keep') needPairColumns_();
+  var emails = scopeEmails_(person), byId = {}, put = {}, skipped = [];
+  allSchools_().forEach(function (s) { byId[String(s.id)] = s; });
+  (req.schoolIds || []).map(String).forEach(function (id) {
+    var s = byId[id];
+    if (!s) { skipped.push(id + ' (not found)'); return; }
+    if (!s.assignedTo) { skipped.push(s.name + ' (not given yet: use Give)'); return; }
+    if (!inMainScope_(emails, s)) { skipped.push(s.name + ' (not your volunteer\'s)'); return; }
+    var v = { 'Assigned to': to, 'Assigned on': now_(), 'Assigned by': person.email };
+    if (sup === 'clear' || (sup === 'keep' && s.supportTo === to)) { v['Supporting volunteer'] = ''; v['Supporting on'] = ''; v['Supporting by'] = ''; }
+    else if (sup !== 'keep' && sup !== s.supportTo) { v['Supporting volunteer'] = sup; v['Supporting on'] = now_(); v['Supporting by'] = person.email; }
+    put[id] = v;
+  });
+  if (!Object.keys(put).length) throw new Error(skipped.length ? 'Not reassigned: ' + skipped.join('; ') : 'Choose at least one school.');
+  var n = setStatusMany_(put);
+  log_(person.email, 'Schools reassigned', n + ' to ' + to + (sup !== 'keep' ? ', supporting: ' + (sup === 'clear' ? 'none' : sup) : '') + ': ' + Object.keys(put).join(', '));
+  if (req.alertId) { try { alertDone_(person, { visitId: req.alertId }); } catch (e) { /* the alert stays; the school is reassigned */ } }
+  return { ok: true, reassigned: n, skipped: skipped, ids: Object.keys(put) };
+}
+function setSupport_(person, req) {
+  need_(person, 'Coordinator');
+  needPairColumns_();
+  var sup = email_(req.support);
+  if (sup) personRowFor_(person, sup, 'supporting volunteer');
+  var emails = scopeEmails_(person), byId = {}, put = {}, skipped = [];
+  allSchools_().forEach(function (s) { byId[String(s.id)] = s; });
+  (req.schoolIds || []).map(String).forEach(function (id) {
+    var s = byId[id];
+    if (!s) { skipped.push(id + ' (not found)'); return; }
+    if (!s.assignedTo) { skipped.push(s.name + ' (give it to a main volunteer first)'); return; }
+    if (!inMainScope_(emails, s)) { skipped.push(s.name + ' (not your volunteer\'s)'); return; }
+    if (sup && sup === s.assignedTo) { skipped.push(s.name + ' (that person is already its main volunteer)'); return; }
+    put[id] = sup ? { 'Supporting volunteer': sup, 'Supporting on': now_(), 'Supporting by': person.email } : { 'Supporting volunteer': '', 'Supporting on': '', 'Supporting by': '' };
+  });
+  if (!Object.keys(put).length) throw new Error(skipped.length ? skipped.join('; ') : 'Choose at least one school.');
+  var n = setStatusMany_(put);
+  log_(person.email, sup ? 'Supporting volunteer set' : 'Supporting volunteer removed', (sup ? sup + ': ' : '') + Object.keys(put).join(', '));
+  return { ok: true, changed: n, skipped: skipped, ids: Object.keys(put) };
+}
+// ===== END 30.4 =====
 
 
 /* =====================================================================
@@ -1167,13 +1250,19 @@ function editDistance_(a, b) {
 // Sign-up details (phone, centre, wished schools, preferred area) are read fresh from the sign-up tab.
 function volunteerList_(person) {
   var rows = read_(tab_('Vol tab')).rows;
-  var counts = {}, names = {}, list = {}, visited = {};
+  var counts = {}, names = {}, list = {}, visited = {}, supporting = {};
   allSchools_().forEach(function (s) {
+    if (s.supportTo) {   // v9.19: schools where the person is the supporting volunteer
+      supporting[s.supportTo] = (supporting[s.supportTo] || 0) + 1;
+      (list[s.supportTo] = list[s.supportTo] || []).push({ id: s.id, name: s.name, village: s.village, taluk: s.taluk, notWilling: s.notWilling, caution: s.caution, lastVisit: s.lastVisit, alerts: s.alerts || [],
+        support: true, mainName: s.assignedName || s.assignedTo, mainTo: s.assignedTo });
+    }
     if (!s.assignedTo) return;
     counts[s.assignedTo] = (counts[s.assignedTo] || 0) + 1;
     if (s.lastVisit) visited[s.assignedTo] = (visited[s.assignedTo] || 0) + 1;
     (names[s.assignedTo] = names[s.assignedTo] || []).push(s.name);
-    (list[s.assignedTo] = list[s.assignedTo] || []).push({ id: s.id, name: s.name, village: s.village, taluk: s.taluk, notWilling: s.notWilling, caution: s.caution, lastVisit: s.lastVisit, alerts: s.alerts || [] });
+    (list[s.assignedTo] = list[s.assignedTo] || []).push({ id: s.id, name: s.name, village: s.village, taluk: s.taluk, notWilling: s.notWilling, caution: s.caution, lastVisit: s.lastVisit, alerts: s.alerts || [],
+      supportTo: s.supportTo || '', supportName: s.supportName || '' });
   });
   // coordinators, so the Coordinator cell (email or name) can be shown as a name
   var coords = rows.filter(function (r) { return /^coord/i.test(String(clean_(get_(r, 'Role')))); }).map(function (r) {
@@ -1202,7 +1291,12 @@ function volunteerList_(person) {
     var pT = String(clean_(get_(su, 'Taluk'))), pH = String(clean_(get_(su, 'Hobli'))), pG = String(clean_(get_(su, 'Gram Panchayat')));
     var area = [pT, pH, pG].filter(String).join(' · ');
     var c = coordOf(r);
+    var fd = formDates_(su), ch = String(clean_(get_(r, 'Available dates (changed)')) || ''), chOn = get_(r, 'Dates changed on');
     return {
+      duration: fd.duration, formDates: fd.dates,                                        // v9.19: from the Phase 2 form
+      dates: ch ? (/^none$/i.test(ch) ? [] : ch.split(/[,\s]+/).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); })) : fd.dates,
+      datesChanged: ch ? { by: email_(get_(r, 'Dates changed by')), on: chOn instanceof Date ? ist_(chOn, 'd MMM yyyy') : String(clean_(chOn)) } : null,
+      supporting: main ? supporting[login] || 0 : 0,
       email: login,
       signupEmail: clean_(get_(r, 'Sign-up email')),
       name: clean_(get_(r, 'Name')) || login,
@@ -1222,6 +1316,53 @@ function volunteerList_(person) {
       schoolList: main ? list[login] || [] : []
     };
   }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+}
+// v9.19: the dates a volunteer is available, from the Phase 2 form.
+// Day visit: "On which dates are you available to visit schools?" ("02 December, 03 December" or "22-December").
+// Ashram stay: every day from the Check-in date to the Check-out date. Dates are given as yyyy-mm-dd.
+var MONTHS_ = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+function isoDay_(y, m, d) { return y + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + d).slice(-2); }
+function dayOf_(v) {   // a Sheet date or "15/12/2026" or "2026-12-15" → Date (noon, so no time-zone shift)
+  if (v instanceof Date) { var t = ist_(v, 'yyyy-MM-dd').split('-'); return new Date(Number(t[0]), Number(t[1]) - 1, Number(t[2]), 12); }
+  var s = String(v || '').trim(), m;
+  if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/))) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 12);
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return null;
+}
+function formDates_(su) {
+  var dur = String(clean_(get_(su, 'Please select your available duration for volunteering')) || '');
+  var out = [], ts = dayOf_(get_(su, 'Timestamp')) || new Date();
+  String(get_(su, 'On which dates are you available to visit schools?') || '').split(/,/).forEach(function (part) {
+    var m = part.trim().match(/^(\d{1,2})[\s\-]*([A-Za-z]+)/);
+    if (!m) return;
+    var mon = -1;
+    MONTHS_.forEach(function (x, i) { if (x.indexOf(m[2].toLowerCase().slice(0, 3)) === 0) mon = i; });
+    if (mon < 0) return;
+    var y = ts.getFullYear() + (mon < ts.getMonth() - 1 ? 1 : 0);
+    out.push(isoDay_(y, mon, Number(m[1])));
+  });
+  var a = dayOf_(get_(su, 'Check-in date')), b = dayOf_(get_(su, 'Check-out date'));
+  if (a && b && b >= a) {
+    for (var d = new Date(a.getTime()), k = 0; d <= b && k < 92; d.setDate(d.getDate() + 1), k++) out.push(isoDay_(d.getFullYear(), d.getMonth(), d.getDate()));
+  } else if (a) out.push(isoDay_(a.getFullYear(), a.getMonth(), a.getDate()));
+  out = out.filter(function (x, i) { return out.indexOf(x) === i; }).sort();
+  return { duration: /ashram|long/i.test(dur) ? 'Ashram stay' : /day/i.test(dur) ? 'Day visit' : '', dates: out };
+}
+// v9.19: a coordinator (their own volunteers) or the admin changes a volunteer's available dates.
+// req: email, dates ['yyyy-mm-dd', ...] (an empty list = not available), or reset: true (back to the form's dates).
+function saveDates_(person, req) {
+  need_(person, 'Coordinator');
+  var email = email_(req.email), sh = tab_('Vol tab'), data = read_(sh);
+  if (data.head.indexOf('Available dates (changed)') < 0) throw new Error('Run setupAll once (adds the "Available dates" columns to the Vol tab).');
+  var row = mainRowOf_(data.rows, email);
+  if (!row) throw new Error(email + ' is not in the Vol tab.');
+  if (person.role === 'Coordinator' && !isMyVolunteer_(row, person)) throw new Error('You can change the dates only of your own volunteers.');
+  var dates = (req.dates || []).map(String).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); });
+  dates = dates.filter(function (x, i) { return dates.indexOf(x) === i; }).sort();
+  var val = req.reset ? '' : (dates.length ? dates.join(', ') : 'None');
+  putRow_(sh, data, row._row, { 'Available dates (changed)': val, 'Dates changed by': req.reset ? '' : person.email, 'Dates changed on': req.reset ? '' : now_() });
+  log_(person.email, 'Available dates changed', email + ': ' + (val || 'back to the form\'s dates'));
+  return { ok: true, dates: dates, reset: !!req.reset, on: ist_(new Date(), 'd MMM yyyy') };
 }
 // v9.16: the Phase 2 form's Calling Number may say "Same as WhatsApp number": then the WhatsApp number is shown.
 function phoneOf_(su) {
@@ -1309,7 +1450,10 @@ function savePeople_(person, req) {
     forgetPerson_(map['Login email']);
     // the person's schools move with the new email
     var move = {};
-    allSchools_().forEach(function (s) { if (s.assignedTo === emails[0]) move[String(s.id)] = { 'Assigned to': map['Login email'] }; });
+    allSchools_().forEach(function (s) {
+      if (s.assignedTo === emails[0]) move[String(s.id)] = { 'Assigned to': map['Login email'] };
+      if (s.supportTo === emails[0]) (move[String(s.id)] = move[String(s.id)] || {})['Supporting volunteer'] = map['Login email'];   // v9.19
+    });
     setStatusMany_(move);
   }
   log_(person.email, 'People changed', emails.join(', ') + ': ' + JSON.stringify(set));
@@ -1494,7 +1638,7 @@ function saveCall_(person, req) {
 // Coordinator: own schools, only while VISIT_FORM_COORDINATORS is On.
 function visitAllowed_(person, school) {
   if (person.role === 'Admin') return true;
-  if (school.assignedTo !== person.email) return false;
+  if (!isPairOf_(person.email, school)) return false;   // v9.19: main or supporting volunteer
   var st = settings_();
   var sw = person.role === 'Coordinator' ? st.VISIT_FORM_COORDINATORS : st.VISIT_FORM_VOLUNTEERS;
   return /^on$/i.test(String(sw).trim());
@@ -1563,7 +1707,7 @@ function saveVisit_(person, req) {
     var data = read_(sh), hit = null;
     data.rows.forEach(function (r) { if (clean_(get_(r, 'Visit ID')) === String(req.visitId)) hit = r; });
     if (!hit || String(get_(hit, 'School ID')) !== String(s.id)) throw new Error('Visit not found.');
-    if (!canEditVisit_(person, hit)) throw new Error('Only the person who entered this visit can change it, within ' + settings_().EDIT_HOURS + ' hours. Ask the office for later changes.');
+    if (!canEditVisit_(person, hit, s)) throw new Error('Only the person who entered this visit (or their partner) can change it, within ' + settings_().EDIT_HOURS + ' hours. Ask the office for later changes.');
     var old = String(get_(hit, 'Photo links') || '');
     row['Photo links'] = [old].concat(links).filter(String).join('\n');
     row['Edited on'] = now_();
@@ -1571,7 +1715,7 @@ function saveVisit_(person, req) {
     id = req.visitId;
     log_(person.email, 'Visit edited', id);
   } else {
-    var office = person.role === 'Admin' && s.assignedTo !== person.email;
+    var office = person.role === 'Admin' && !isPairOf_(person.email, s);
     id = 'V-' + stamp_() + '-' + s.id;
     row['Visit ID'] = id;
     row['School ID'] = s.id;
@@ -1594,9 +1738,12 @@ function saveVisit_(person, req) {
   return { ok: true, id: id, visits: visitsOf_(person, s.id), notWilling: nowNotWilling || s.notWilling };
 }
 // The person who entered a visit can change it for EDIT_HOURS hours; the admin always.
-function canEditVisit_(person, row) {
+// v9.19: the partner (the other volunteer of the pair) may change it too, in the same hours.
+function canEditVisit_(person, row, school) {
   if (person.role === 'Admin') return true;
-  if (email_(get_(row, 'Entered by')) !== person.email) return false;   // only the person who entered it (or the admin)
+  var by = email_(get_(row, 'Entered by'));
+  var partner = school && isPairOf_(person.email, school) && isPairOf_(by, school) && /^self$/i.test(String(clean_(get_(row, 'Source'))));
+  if (by !== person.email && !partner) return false;   // only the person who entered it, their partner, or the admin
   var on = get_(row, 'Saved on');
   var hours = num_(settings_().EDIT_HOURS) || 72;
   return on instanceof Date && (Date.now() - on.getTime()) < hours * 3600000;
@@ -1616,8 +1763,8 @@ function deleteVisit_(person, req) {
   var sh = tab_('Visits'), data = read_(sh), hit = null;
   data.rows.forEach(function (r) { if (clean_(get_(r, 'Visit ID')) === String(req.visitId)) hit = r; });
   if (!hit) throw new Error('Visit not found.');
-  openSchool_(person, get_(hit, 'School ID'));
-  if (!canEditVisit_(person, hit)) throw new Error('This visit can no longer be deleted.');
+  var sc = openSchool_(person, get_(hit, 'School ID'));
+  if (!canEditVisit_(person, hit, sc)) throw new Error('This visit can no longer be deleted.');
   putRow_(sh, data, hit._row, { 'Deleted': 'Yes', 'Edited on': now_() });
   clearSchoolsCache_();
   log_(person.email, 'Visit deleted', req.visitId);
@@ -1629,6 +1776,8 @@ function deleteVisit_(person, req) {
 function visitsOf_(person, schoolId) {
   var sh = tab_('Visits');
   if (!sh) return [];
+  var school = null;
+  try { school = schoolById_(schoolId); } catch (e) { school = null; }
   return read_(sh).rows.filter(function (r) {
     return String(get_(r, 'School ID')) === String(schoolId) && !/^y/i.test(String(clean_(get_(r, 'Deleted'))));
   }).map(function (r) {
@@ -1647,7 +1796,8 @@ function visitsOf_(person, schoolId) {
       momTeachers: num_(get_(r, 'Miracle of Mind teachers')), momOthers: num_(get_(r, 'Miracle of Mind others')),
       activities: String(get_(r, 'Activities') || ''), ticks: clean_(get_(r, 'Remarks ticks')), remarks: clean_(get_(r, 'Remarks')),
       photos: String(get_(r, 'Photo links') || '').split(/\n/).filter(String).length,
-      canEdit: canEditVisit_(person, r), form: form
+      savedDay: get_(r, 'Saved on') instanceof Date ? ist_(get_(r, 'Saved on'), 'yyyy-MM-dd') : '',   // v9.19
+      canEdit: canEditVisit_(person, r, school), form: form
     };
   }).sort(function (a, b) { return a.day < b.day ? 1 : -1; });
 }
@@ -1798,11 +1948,14 @@ function decideCorrection_(person, req) {
 // ===== START 65.1 Alerts list =====
 // Alerts come from the ticks "Pit digging / tree guard" and "Concern" in a visit's Remarks or in a call log
 // (in-app only). "School not willing" is a separate list. Admin: all; coordinator: their volunteers' schools.
+var DATE_KIND = 'Date not suitable';
+var DATE_TICK = 'School is asking for a different date (not suitable for me)';
 function alertKinds_(ticks) {
   var t = String(ticks || ''), kinds = [];
   if (/pit digging|tree guard/i.test(t)) kinds.push('Pit digging / tree guard');
   if (/concern/i.test(t)) kinds.push('Concern');
   if (/follow.?up/i.test(t)) kinds.push('Follow up');   // v9.7
+  if (/different date|date not suitable/i.test(t)) kinds.push(DATE_KIND);   // v9.19: call tick, the school can be reassigned
   return kinds;
 }
 function alerts_(person) {
@@ -1823,7 +1976,9 @@ function alerts_(person) {
       var d = get_(r, dateHead);
       out.alerts.push({ visitId: clean_(get_(r, idHead)), from: from, schoolId: s.id, school: s.name, place: [s.village, s.taluk].filter(String).join(' · '),
                         date: d instanceof Date ? ist_(d, 'd MMM yyyy') : '', day: d instanceof Date ? ist_(d, 'yyyy-MM-dd') : '',
-                        volunteer: email_(get_(r, 'Volunteer')), kinds: kinds, remarks: clean_(get_(r, notesHead)) });
+                        volunteer: email_(get_(r, 'Volunteer')), kinds: kinds, remarks: clean_(get_(r, notesHead)),
+                        assignedTo: s.assignedTo, assignedName: s.assignedName, supportTo: s.supportTo || '', supportName: s.supportName || '',
+                        canReassign: kinds.indexOf(DATE_KIND) >= 0 && inMainScope_(emails, s) });
     });
   };
   take('Visits', 'Visit ID', 'Visit date', 'Remarks', 'visit');
@@ -2496,6 +2651,9 @@ function handle_(req) {
       case 'groups':        need_(person, 'Coordinator'); return Object.assign({ ok: true }, groupList_(req.filters, person));
       case 'assign':        return assignSchools_(person, req);
       case 'takeBack':      return takeBack_(person, req);
+      case 'reassign':      return reassign_(person, req);          // v9.19
+      case 'setSupport':    return setSupport_(person, req);        // v9.19
+      case 'saveDates':     return saveDates_(person, req);         // v9.19
       case 'savePeople':    return savePeople_(person, req);
       case 'addRemark':     return addRemark_(person, req);
       case 'a4List':        need_(person, 'Admin'); return { ok: true, uploads: a4List_() };
