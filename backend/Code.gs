@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-02 v9.20';
+var APP_VERSION = '2026-12-02 v9.21';
 // ===== END 0.0 =====
 
 
@@ -1291,6 +1291,9 @@ function volunteerList_(person) {
     });
   } catch (e) { /* sign-up tab not readable right now: show the list without those details */ }
   return rows.filter(function (r) {
+    // v9.21: one row per person in the app: the row used to sign in (the Active one). Older duplicate rows stay only in the Sheet.
+    var k = email_(get_(r, 'Login email'));
+    if (k && used[k] !== r._row) return false;
     return person.role === 'Admin' || isMyVolunteer_(r, person);
   }).map(function (r) {
     var login = email_(get_(r, 'Login email')), su = signup[email_(get_(r, 'Sign-up email'))] || {};
@@ -1313,7 +1316,7 @@ function volunteerList_(person) {
       coordinatorName: c ? c.name : String(clean_(get_(r, 'Coordinator'))),
       visited: main ? visited[login] || 0 : 0,
       remarks: main ? remarks[login] || [] : [],
-      note: clean_(get_(r, 'Note')) + (main ? '' : (clean_(get_(r, 'Note')) ? ' · ' : '') + 'Older row: the Active row with this email is used'),
+      note: String(clean_(get_(r, 'Note')) || '').replace(/Duplicate:[^]*?(sign in\.|$)/i, '').trim(),   // v9.21: the duplicate note stays in the Sheet only
       phone: phoneOf_(su),
       centre: clean_(get_(su, 'Local Isha Center Name')),
       wants: clean_(get_(su, 'No. of Schools you wish to Adopt')),

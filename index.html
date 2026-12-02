@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-02 v9.20">
+<meta name="app-version" content="2026-12-02 v9.21">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1521,6 +1521,7 @@ function drawVolunteers() {
     if (show === 'notvisited' && (!v.schools || v.visited)) return false;
     if (show === 'check' && !/check/i.test(v.note)) return false;
     if (show === 'inactive' && /^active$/i.test(v.status)) return false;
+    if (show !== 'inactive' && !/^active$/i.test(v.status)) return false;   // v9.21: inactive people are not shown (admin: choose "Inactive" to see them)
     if (show === 'nocoord' && (v.coordinator || !/^vol/i.test(v.role))) return false;
     if (show === 'coords' && /^vol/i.test(v.role)) return false;
     if (APP.volDate && (v.dates || []).indexOf(APP.volDate) < 0) return false;   // v9.19: available on that date
@@ -2260,13 +2261,13 @@ function screenCoordinators() {
 // Tap a coordinator: their volunteers. Tap a volunteer: their schools (each with "Take back")
 // and "Change coordinator". "Make volunteer again" asks to tap twice.
 function drawCoordinators() {
-  var coords = APP.vols.filter(function (v) { return /^coord/i.test(v.role); });
+  var coords = APP.vols.filter(function (v) { return /^coord/i.test(v.role) && /^active$/i.test(v.status); });   // v9.21: active only
   var others = APP.vols.filter(function (v) { return !/^coord/i.test(v.role) && /^active$/i.test(v.status); });
-  var noCoord = APP.vols.filter(function (v) { return /^vol/i.test(v.role) && !v.coordinator; }).length;
+  var noCoord = APP.vols.filter(function (v) { return /^vol/i.test(v.role) && !v.coordinator && /^active$/i.test(v.status); }).length;
   var h = subTabs() + '<h2>Coordinators</h2><p class="small">' + noCoord + ' volunteer' + (noCoord === 1 ? ' has' : 's have') + ' no coordinator yet: give them in Admin → Volunteers (tick, then "Give to coordinator"). Tap a coordinator to see their volunteers.</p>';
   h += '<div class="tbl-wrap" id="clist"><table><thead><tr><th>#</th><th>Coordinator</th><th>Status</th><th class="n">Volunteers</th><th class="n">Their schools</th><th class="n">Visited</th><th></th></tr></thead><tbody>';
   coords.forEach(function (c, i) {
-    var mine = APP.vols.filter(function (v) { return v.coordinator === c.email; });
+    var mine = APP.vols.filter(function (v) { return v.coordinator === c.email && /^active$/i.test(v.status); });
     var open = APP.openCoord === c.email;
     h += '<tr class="click" data-coord="' + esc(c.email) + '"><td>' + (i + 1) + '</td><td><b>' + (open ? '▾ ' : '▸ ') + esc(c.name) + '</b><div class="small">' + esc(c.email) + '</div></td><td>' + chip(c.status, /^active$/i.test(c.status) ? 'good' : 'bad') + '</td>' +
       '<td class="n">' + mine.length + '</td><td class="n">' + mine.reduce(function (t, v) { return t + v.schools; }, 0) + '</td><td class="n">' + mine.reduce(function (t, v) { return t + v.visited; }, 0) + '</td>' +
