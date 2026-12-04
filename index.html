@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-04 v9.22">
+<meta name="app-version" content="2026-12-04 v9.23">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -917,6 +917,13 @@ function wireCall() {
     });
   });
 }
+// v9.23: an inline number with a Call link (several numbers "a / b" each get one)
+function phoneLinks(num) {
+  return String(num || '').split(/[\/,]/).map(function (x) {
+    var d = x.replace(/\D/g, ''); if (!d) return '';
+    return esc(x.trim()) + ' <a class="btn sm" href="tel:' + (d.length === 10 ? '+91' + d : d) + '">Call</a>';
+  }).filter(String).join(' · ');
+}
 function phoneLine(num) {
   var d = String(num || '').replace(/\D/g, '');
   if (!d) return '';
@@ -1575,7 +1582,9 @@ function drawVolunteers() {
     return !q || (v.name + ' ' + v.email + ' ' + v.centre + ' ' + v.area + ' ' + v.coordinatorName).toLowerCase().indexOf(q) >= 0;
   });
   var cols = isAdmin ? 11 : 10;
-  var h = '<p class="small">' + list.length + ' shown. Tap a person to see their schools' + (isAdmin ? ', remarks and changes' : ' and remarks') + '.</p><div class="tbl-wrap"><table><thead><tr>' +
+  var nO = (APP.vols || []).filter(function (v) { return v.needsOrient && /^active$/i.test(v.status) && (isAdmin || v.coordinator === APP.me.email); }).length;   // v9.23
+  var h = (nO ? '<div class="alert-banner"><b>🆕 ' + nO + ' new volunteer' + (nO === 1 ? '' : 's') + ' to call and orient</b> <span class="small">(marked 🆕 below: tap the name, then "Called and oriented ✓")</span></div>' : '') +
+    '<p class="small">' + list.length + ' shown. Tap a person to see their schools' + (isAdmin ? ', remarks and changes' : ' and remarks') + '.</p><div class="tbl-wrap"><table><thead><tr>' +
     (isAdmin ? '<th><input type="checkbox" id="vall" aria-label="Choose all shown"></th>' : '') +
     '<th>#</th><th>Name</th><th>Role · Status</th><th>Phone</th><th>Centre</th><th class="n">Wants</th><th class="n">Schools allotted</th><th class="n">Schools visited</th><th>' + (isAdmin ? 'Coordinator' : 'Preferred area') + '</th><th>Available dates</th></tr></thead><tbody>';
   list.forEach(function (v, i) {
@@ -1583,6 +1592,7 @@ function drawVolunteers() {
     var recent = v.remarks.some(function (r) { return r.recent; });
     h += '<tr class="click" data-vol="' + esc(v.email) + '">' + (isAdmin ? '<td><input type="checkbox" data-pick="' + esc(v.email) + '"' + (APP.picked[v.email] ? ' checked' : '') + ' aria-label="Choose"></td>' : '') +
       '<td>' + (i + 1) + '</td><td><b>' + (open ? '▾ ' : '▸ ') + esc(v.name) + '</b><div class="small">' + esc(v.email) + '</div>' + (v.note ? chip(v.note, /check/i.test(v.note) ? 'warn' : '') : '') +
+      (v.needsOrient ? chip('🆕 New: call and orient', 'warn') : '') + (v.cluster ? '<div class="small">📍 ' + esc([v.centre, v.cluster].filter(String).join(' · ')) + '</div>' : '') +
       (v.remarks.length ? chip(v.remarks.length + ' remark' + (v.remarks.length === 1 ? '' : 's') + (recent ? ' · recent' : ''), recent ? 'warn' : '') : '') + '</td>' +
       '<td>' + esc(v.role) + '<br>' + chip(v.status, /^active$/i.test(v.status) ? 'good' : 'bad') + '</td>' +
       '<td>' + esc(v.phone || '-') + '</td><td>' + esc(v.centre || '-') + '</td><td class="n">' + esc(v.wants || '-') + '</td>' +
@@ -1688,6 +1698,9 @@ function countPicked() {
 function personPanel(v) {
   var isAdmin = APP.me.role === 'Admin';
   var h = '<div class="small" style="margin-bottom:4px">' + esc([v.area ? 'Preferred area: ' + v.area : '', v.coordinatorName ? 'Coordinator: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>';
+  if (v.needsOrient) h += '<div class="msg warn">🆕 New volunteer: please call ' + esc(v.name) + (v.phone ? ' (' + phoneLinks(v.phone) + ')' : '') + ', welcome them and explain the process (ToolKit → Request schools).' +   // v9.23
+    ' <button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '">Called and oriented ✓</button></div>';
+  else if (v.orientedOn) h += '<div class="small">✓ Oriented on ' + esc(v.orientedOn) + '</div>';
   h += '<h4>Schools</h4>' + schoolRows(v);
   h += datesPanel(v);   // v9.19
   h += '<h4>Private remarks <span class="small">(only coordinators and the office see these)</span></h4>' +
@@ -1742,7 +1755,21 @@ function schoolRows(v) {
         '<button class="btn sm" type="button" data-tb="' + s.id + '" data-for="' + esc(v.email) + '" style="margin-left:6px">Take back</button>') + '</div>';
   }).join('') : '<span class="small">No schools yet.</span>';
 }
+function wireOriented(root, after) {   // v9.23
+  Array.prototype.forEach.call(document.querySelectorAll(root + ' [data-orient]'), function (b) {
+    b.addEventListener('click', function (ev) {
+      ev.stopPropagation(); b.disabled = true;
+      apiCall('oriented', { email: b.dataset.orient }).then(function (r) {
+        if (!r.ok) { b.disabled = false; toast(r.error); return; }
+        (APP.vols || []).forEach(function (v) { if (v.email === b.dataset.orient) { v.needsOrient = false; v.orientedOn = 'today'; } });
+        setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
+        toast('Marked as oriented.'); after(b);
+      });
+    });
+  });
+}
 function wirePersonPanel() {
+  wireOriented('#vlist', function () { drawVolunteers(); });
   wireTakeBack('#vlist', drawVolunteers);
   wireReassign('#vlist', drawVolunteers);
   wireDates();
@@ -2248,9 +2275,21 @@ function alertsBlock(boxId, full) {
   apiCall('alerts').then(function (res) {
     var box = document.getElementById(boxId);
     if (!box || !res.ok) return;
-    var reqs = res.requests || [];
-    setAlertCount(res.alerts.length + reqs.length);
+    var reqs = res.requests || [], ori = res.orient || [], noc = res.noCoord || [];
+    setAlertCount(res.alerts.length + reqs.length + ori.length + noc.length);
     var h = '';
+    if (ori.length) {   // v9.23: new volunteers to call and orient
+      h += '<h3>🆕 New volunteers to call and orient (' + ori.length + ')</h3>' + ori.map(function (v) {
+        return '<div class="alert-row"><b>' + esc(v.name) + '</b> <span class="small">' + esc(v.email) + '</span>' + (v.phone ? '<div>' + phoneLinks(v.phone) + '</div>' : '') +
+          '<div class="small">' + esc([v.centre, v.cluster, APP.me.role === 'Admin' && v.coordinatorName ? 'coordinator: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>' +
+          '<button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '" style="margin-top:4px">Called and oriented ✓</button></div>';
+      }).join('');
+    }
+    if (noc.length) {
+      h += '<h3>❔ No coordinator yet (' + noc.length + ')</h3><p class="small">Not found in the mapping tab, or their cluster has no coordinator email. Add them to the mapping tab, or give them a coordinator in Volunteers.</p>' + noc.map(function (v) {
+        return '<div class="alert-row"><b>' + esc(v.name) + '</b> <span class="small">' + esc(v.email) + '</span>' + (v.phone ? '<div>' + phoneLinks(v.phone) + '</div>' : '') + '</div>';
+      }).join('');
+    }
     if (reqs.length) {   // v9.22: volunteers who read the ToolKit and asked for schools
       h += '<h3>🙋 School requests (<span id="rcount">' + reqs.length + '</span>)</h3>' + reqs.map(function (q) {
         return '<div class="alert-row"><b>' + esc(q.name) + '</b> <span class="small">' + esc(q.email) + '</span>' +
@@ -2276,6 +2315,7 @@ function alertsBlock(boxId, full) {
     if (!h && full) h = '<div class="card">Nothing needs attention right now.' + (APP.me.role === 'Coordinator' ? ' (Only your own volunteers\' schools are shown here.)' : '') + '</div>';
     box.innerHTML = h ? '<div style="margin-bottom:16px">' + h + '</div>' : '';
     wireOpenLinks(box);
+    wireOriented('#' + boxId, function (b) { var row = b.closest('.alert-row'); if (row) row.remove(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-rgive]'), function (b) {   // v9.22: Assignments with the person chosen
       b.addEventListener('click', function () { APP.giveTo = b.dataset.rgive; APP.usePref = false; location.hash = APP.where.top + '/assign'; });
     });
@@ -2746,6 +2786,7 @@ var FAQS = [
     ['How often should I call my school?', 'About once a month. The school shows <b>Call due</b> when 30 days have passed since the last call.'],
     ['How do I log a call?', 'Open the school and tap <b>+ Log a call</b>. Choose who you spoke to and how, write short notes, and add the date of your next visit if one was fixed. Then tap Save.'],
     ['What do the ticks in the call log mean?', '<b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: tick these when something needs action. Your coordinator gets an alert.<br><b>School not willing to support</b>: tick it only if the school says it does not want to continue, and write the reason in the notes.'],
+    ['A volunteer shows "🆕 New: call and orient". What do I do?', 'New volunteers get their coordinator automatically from the team\'s mapping tab (by their nearest centre and cluster). Call them, welcome them and explain the steps: read the ToolKit, tick "I understood", then Request schools. Then tap <b>Called and oriented ✓</b> (in Volunteers or Alerts).'],
     ['Where is the ToolKit (Complete Guide for School Visits)?', 'On top of <b>Your Adopted Schools</b>: tap <b>📖 Open the ToolKit</b>. New volunteers read it, tick <b>' + 'I understood the ToolKit and am ready for school visits' + '</b>, tap Submit, then <b>Request schools</b>: your coordinator gets an alert and gives you schools.'],
     ['What if the school asks for a different date that does not suit me?', 'In the call log tick <b>' + 'School is asking for a different date (not suitable for me)' + '</b> and write the date they asked for in the notes. Your coordinator gets an alert and can give the school to another volunteer.'],
     ['My school shows "Partner" or "You are the supporting volunteer". What does it mean?', 'Two volunteers go to this school as a pair. The school is in both your lists and either of you can record the visit. Fill the visit form <b>once</b> for the pair: if your partner already filled it, the app tells you and lets you open and change their form.'],

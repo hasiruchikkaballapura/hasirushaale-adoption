@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-04 v9.22';
+var APP_VERSION = '2026-12-04 v9.23';
 // ===== END 0.0 =====
 
 
@@ -155,7 +155,8 @@ var APP_TABS = {
   'Vol tab': ['Login email', 'Sign-up email', 'Name', 'Role', 'Status', 'Coordinator', 'Note',
               'Added on', 'Added by', 'Changed on', 'Changed by',
               'Available dates (changed)', 'Dates changed by', 'Dates changed on',   // v9.19: dates changed by a coordinator (blank = the form's dates)
-              'ToolKit agreed on', 'Schools requested on'],   // v9.22: ToolKit step and the request for schools
+              'ToolKit agreed on', 'Schools requested on',   // v9.22: ToolKit step and the request for schools
+              'Coordinator set on', 'Oriented on', 'Oriented by'],   // v9.23: coordinator filled from the mapping tab → "call and orient" 
   'School Status': ['School ID', 'UDISE Code', 'School Name', 'Assigned to', 'Assigned on', 'Assigned by',
                     'Not willing', 'Not willing reason', 'Not willing by', 'Not willing on',
                     'Book given', 'Book date', 'Book by',
@@ -493,15 +494,19 @@ function whoIs_(email) {
 }
 // v9.15: a returning volunteer can have two rows (old one Inactive, new one from the Phase 2 form).
 // The first Active row with that Login email is the one used; if none is Active, the first row.
+// v9.23: among the Active rows of an email, the highest role wins (Admin > Coordinator > Volunteer), then the NEWEST row
+// (a returning volunteer's new Phase 2 row is used, not the old Phase 1 row). If none is Active, the first row.
 function mainRowOf_(rows, email) {
-  var first = null;
+  var first = null, best = null, rank = function (r) { var x = String(clean_(get_(r, 'Role'))).toLowerCase(); return x.indexOf('admin') === 0 ? 3 : x.indexOf('coord') === 0 ? 2 : 1; };
   for (var i = 0; i < rows.length; i++) {
     if (email_(get_(rows[i], 'Login email')) !== email) continue;
-    if (/^active$/i.test(String(clean_(get_(rows[i], 'Status'))))) return rows[i];
     if (!first) first = rows[i];
+    if (!/^active$/i.test(String(clean_(get_(rows[i], 'Status'))))) continue;
+    if (!best || rank(rows[i]) >= rank(best)) best = rows[i];
   }
-  return first;
+  return best || first;
 }
+function isMainRow_(rows, r) { var k = email_(get_(r, 'Login email')); return !!k && mainRowOf_(rows, k) === r; }
 function forgetPerson_(email) {
   try { CacheService.getScriptCache().remove('who_' + email_(email)); } catch (e) { }
 }
@@ -817,8 +822,9 @@ function scopeEmails_(person) {
   var mine = {};
   mine[person.email] = true;
   if (person.role === 'Coordinator') {
-    read_(tab_('Vol tab')).rows.forEach(function (r) {
-      if (isMyVolunteer_(r, person)) mine[email_(get_(r, 'Login email'))] = true;
+    var rows = read_(tab_('Vol tab')).rows;
+    rows.forEach(function (r) {
+      if (isMyVolunteer_(r, person) && isMainRow_(rows, r)) mine[email_(get_(r, 'Login email'))] = true;   // v9.23: the row in use only
     });
   }
   return mine;
@@ -1085,8 +1091,7 @@ function takeBack_(person, req) {
 //   everything the main volunteer can. req: schoolIds, support: an email, or '' to remove.
 // Admin: any school, anyone. Coordinator: schools of their own volunteers (main), only to their own volunteers (or themselves).
 function personRowFor_(person, email, what) {
-  var row = null;
-  read_(tab_('Vol tab')).rows.forEach(function (r) { if (!row && email_(get_(r, 'Login email')) === email) row = r; });
+  var row = mainRowOf_(read_(tab_('Vol tab')).rows, email);
   if (!row) throw new Error(email + ' is not in the Vol tab.');
   if (person.role === 'Coordinator' && email !== person.email && !isMyVolunteer_(row, person)) throw new Error('You can choose only your own volunteers' + (what ? ' as ' + what : '') + '.');
   return row;
@@ -1208,7 +1213,9 @@ function refreshVolTab() {
       append_(vol, add);
       log_('refresh', 'Vol tab: new sign-ups added', add.length + ' added');
     }
-    return { added: add.length };
+    var mp = { set: 0 };
+    try { touch_(); mp = applyMapping_(); } catch (e) { log_('refresh', 'Mapping tab not applied', String(e.message || e)); }   // v9.23
+    return { added: add.length, mapped: mp.set, coordinatorsAdded: mp.added || 0 };
   } finally {
     lock.releaseLock();
   }
@@ -1216,6 +1223,69 @@ function refreshVolTab() {
 // ===== END 40.1 =====
 
 // ===== START 40.2 Email spelling check =====
+// v9.23: the tab "Centre - Facilitator - Volunteer Mapping" (kept by the team). Its per-volunteer table has
+// Volunteer Email, Nearest Centre, Cluster, Coordinator, Coordinator Email. Every refresh (15 min) and setupAll:
+//  - each Coordinator Email gets a Vol tab row with Role Coordinator, Active (added, or a Volunteer row made Coordinator);
+//  - each mapped volunteer whose Coordinator is EMPTY gets that coordinator + "Coordinator set on" (→ "call and orient").
+//    A coordinator already set (by hand or earlier) is never overwritten.
+var MAPPING_TAB = 'Centre - Facilitator - Volunteer Mapping';
+function readMapping_() {
+  var sh = book_().getSheetByName(MAPPING_TAB), out = { vols: {}, coords: {} };
+  if (!sh || sh.getLastRow() < 2) return out;
+  var v = sh.getDataRange().getValues(), h = v[0].map(function (x) { return String(x).trim().toLowerCase(); });
+  var at = function (name) { return h.lastIndexOf(name.toLowerCase()); };
+  var cV = at('Volunteer Email'), cC = at('Coordinator Email'), cN = at('Coordinator'), cCl = at('Cluster'), cCe = at('Nearest Centre');
+  if (cV < 0 || cC < 0) return out;
+  for (var i = 1; i < v.length; i++) {
+    var ve = email_(v[i][cV]), ce = email_(v[i][cC]);
+    if (!ve || !ce) continue;
+    out.vols[ve] = { coord: ce, coordName: cN >= 0 ? String(v[i][cN] || '').trim() : '', cluster: cCl >= 0 ? String(v[i][cCl] || '').trim() : '', centre: cCe >= 0 ? String(v[i][cCe] || '').trim() : '' };
+    if (!out.coords[ce]) out.coords[ce] = out.vols[ve].coordName || ce;
+  }
+  return out;
+}
+function applyMapping_() {
+  var map = readMapping_(), vol = tab_('Vol tab'), data = read_(vol), added = [], set = 0, roles = 0;
+  if (!Object.keys(map.coords).length) return { set: 0, added: 0 };
+  var hasFlag = data.head.indexOf('Coordinator set on') >= 0;
+  if (!hasFlag) return { set: 0, added: 0, note: 'Run setupAll once (adds the "Coordinator set on" column)' };   // else the "call and orient" notice would be lost
+  Object.keys(map.coords).forEach(function (ce) {
+    var row = mainRowOf_(data.rows, ce);
+    if (!row) {
+      added.push({ 'Login email': ce, 'Sign-up email': ce, 'Name': map.coords[ce], 'Role': 'Coordinator', 'Status': 'Active', 'Coordinator': '',
+                   'Note': 'Added as coordinator from the mapping tab', 'Added on': now_(), 'Added by': 'Mapping tab' });
+    } else if (!/^(coord|admin)/i.test(String(clean_(get_(row, 'Role')))) || !/^active$/i.test(String(clean_(get_(row, 'Status'))))) {
+      putRow_(vol, data, row._row, { 'Role': /^admin/i.test(String(clean_(get_(row, 'Role')))) ? 'Admin' : 'Coordinator', 'Status': 'Active', 'Changed on': now_(), 'Changed by': 'Mapping tab' });
+      forgetPerson_(ce); roles++;
+    }
+  });
+  if (added.length) append_(vol, added);
+  touch_(); data = read_(vol);
+  Object.keys(map.vols).forEach(function (ve) {
+    var m = map.vols[ve], row = mainRowOf_(data.rows, ve);
+    if (!row || ve === m.coord || !/^vol/i.test(String(clean_(get_(row, 'Role'))))) return;
+    if (String(clean_(get_(row, 'Coordinator')) || '').trim()) return;   // never overwrite
+    var put = { 'Coordinator': m.coord };
+    if (hasFlag) put['Coordinator set on'] = now_();
+    putRow_(vol, data, row._row, put);
+    forgetPerson_(ve); set++;
+  });
+  if (set || added.length || roles) log_('refresh', 'Mapping tab applied', set + ' volunteers given a coordinator, ' + added.length + ' coordinators added, ' + roles + ' made Coordinator');
+  return { set: set, added: added.length, roles: roles };
+}
+// v9.23: "Called and oriented" by the coordinator (their own volunteers) or an admin
+function oriented_(person, req) {
+  need_(person, 'Coordinator');
+  var e = email_(req.email), emails = scopeEmails_(person);
+  if (emails !== null && !emails[e]) throw new Error('Not your volunteer.');
+  var sh = tab_('Vol tab'), data = read_(sh);
+  if (data.head.indexOf('Oriented on') < 0) throw new Error('Run setupAll once (adds the "Oriented" columns to the Vol tab).');
+  var row = mainRowOf_(data.rows, e);
+  if (!row) throw new Error(e + ' is not in the Vol tab.');
+  putRow_(sh, data, row._row, { 'Oriented on': now_(), 'Oriented by': person.email });
+  log_(person.email, 'Volunteer oriented', e);
+  return { ok: true };
+}
 // Returns a short note for the admin when an email looks mistyped. Nothing is blocked.
 // v9.14: catches what can be caught from the address alone: an invalid address, a top-level ending
 // that is almost surely a typo (.con, .cmo, .comm ...), and a domain that is one or two letters away
@@ -1287,6 +1357,8 @@ function volunteerList_(person) {
   var remarks = remarksByVol_();
   var used = {};   // v9.15: for an email that is in the Vol tab twice, only the row used to sign in shows the schools
   rows.forEach(function (r) { var k = email_(get_(r, 'Login email')); if (k && !(k in used)) used[k] = mainRowOf_(rows, k)._row; });
+  var mapping = { vols: {} };
+  try { mapping = readMapping_(); } catch (e) { /* no mapping tab */ }
   var signup = {};
   try {
     read_(userTab_('TAB_SIGNUPS')).rows.forEach(function (r) {
@@ -1306,7 +1378,12 @@ function volunteerList_(person) {
     var area = [pT, pH, pG].filter(String).join(' · ');
     var c = coordOf(r);
     var fd = formDates_(su), ch = String(clean_(get_(r, 'Available dates (changed)')) || ''), chOn = get_(r, 'Dates changed on');
+    var mp = mapping.vols[login] || {}, setOn = get_(r, 'Coordinator set on');
     return {
+      cluster: mp.cluster || '',                                                         // v9.23: from the mapping tab
+      needsOrient: !!String(setOn || '').trim() && !String(get_(r, 'Oriented on') || '').trim() && /^vol/i.test(String(clean_(get_(r, 'Role')))),
+      orientedOn: get_(r, 'Oriented on') instanceof Date ? ist_(get_(r, 'Oriented on'), 'd MMM yyyy') : '',
+      phase2: /phase 2/i.test(String(get_(r, 'Added by'))),
       duration: fd.duration, formDates: fd.dates,                                        // v9.19: from the Phase 2 form
       dates: ch ? (/^none$/i.test(ch) ? [] : ch.split(/[,\s]+/).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); })) : fd.dates,
       datesChanged: ch ? { by: email_(get_(r, 'Dates changed by')), on: chOn instanceof Date ? ist_(chOn, 'd MMM yyyy') : String(clean_(chOn)) } : null,
@@ -1322,7 +1399,7 @@ function volunteerList_(person) {
       remarks: main ? remarks[login] || [] : [],
       note: String(clean_(get_(r, 'Note')) || '').replace(/Duplicate:[^]*?(sign in\.|$)/i, '').trim(),   // v9.21: the duplicate note stays in the Sheet only
       phone: phoneOf_(su),
-      centre: clean_(get_(su, 'Local Isha Center Name')),
+      centre: mp.centre || clean_(get_(su, 'Local Isha Center Name')),   // v9.23: the mapping's Nearest Centre first
       wants: clean_(get_(su, 'No. of Schools you wish to Adopt')),
       area: area, pTaluk: pT, pHobli: pH, pGp: pG,
       schools: main ? counts[login] || 0 : 0,
@@ -2085,9 +2162,15 @@ function alerts_(person) {
                           on: on instanceof Date ? ist_(on, 'd MMM yyyy, h:mm a') : String(clean_(on)) });
     });
   }
+  // v9.23: new volunteers to call and orient (coordinator filled from the mapping tab); admins also see Phase 2
+  // volunteers who still have no coordinator (safety net).
+  var vl = volunteerList_(person).filter(function (v) { return /^active$/i.test(v.status) && /^vol/i.test(v.role); });
+  out.orient = vl.filter(function (v) { return v.needsOrient && (person.role === 'Admin' || v.coordinator === person.email); })
+    .map(function (v) { return { email: v.email, name: v.name, phone: v.phone, cluster: v.cluster, centre: v.centre, coordinatorName: v.coordinatorName }; });
+  out.noCoord = person.role === 'Admin' ? vl.filter(function (v) { return v.phase2 && !v.coordinator; }).map(function (v) { return { email: v.email, name: v.name, phone: v.phone }; }) : [];
   return out;
 }
-function alertTotal_(a) { return a.alerts.length + (a.requests ? a.requests.length : 0); }
+function alertTotal_(a) { return a.alerts.length + (a.requests ? a.requests.length : 0) + (a.orient ? a.orient.length : 0) + (a.noCoord ? a.noCoord.length : 0); }
 // ===== END 65.1 =====
 
 // ===== START 65.2 Mark an alert as done =====
@@ -2510,6 +2593,7 @@ function setupAll() {
   lines.push('Vol tab: ' + r.added + ' sign-ups added' + (r.note ? ' (' + r.note + ')' : ''));
   fresh_();
   lines = lines.concat(backfillToolkit_());   // v9.22
+  try { fresh_(); var mp = applyMapping_(); lines.push('Mapping tab: ' + mp.set + ' volunteers given a coordinator, ' + mp.added + ' coordinators added'); } catch (e) { lines.push('Mapping tab: ' + e.message); }   // v9.23
   lines = lines.concat(startVolRefresh_());
   // forget the short-term memories, so the app reads everything fresh
   ['schools', 'sd'].forEach(function (k) { cacheDrop_(cacheKey_(k)); });
@@ -2733,6 +2817,7 @@ function handle_(req) {
       case 'toolkitAgree':  return toolkitAgree_(person);           // v9.22
       case 'requestSchools': return requestSchools_(person);        // v9.22
       case 'requestDone':   return requestDone_(person, req);       // v9.22
+      case 'oriented':      return oriented_(person, req);          // v9.23
       case 'warm':          allSchools_(); return { ok: true };   // fills the short-term memory after a save
       case 'mySchools':     var ms = schoolsOf_(person.email); return { ok: true, schools: ms, toolkit: toolkitOf_(person, ms.length) };
       case 'school':        return { ok: true, school: schoolPage_(person, req.schoolId) };
