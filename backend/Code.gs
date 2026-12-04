@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-02 v9.21';
+var APP_VERSION = '2026-12-04 v9.22';
 // ===== END 0.0 =====
 
 
@@ -154,7 +154,8 @@ var USER_TABS = {
 var APP_TABS = {
   'Vol tab': ['Login email', 'Sign-up email', 'Name', 'Role', 'Status', 'Coordinator', 'Note',
               'Added on', 'Added by', 'Changed on', 'Changed by',
-              'Available dates (changed)', 'Dates changed by', 'Dates changed on'],   // v9.19: dates changed by a coordinator (blank = the form's dates)
+              'Available dates (changed)', 'Dates changed by', 'Dates changed on',   // v9.19: dates changed by a coordinator (blank = the form's dates)
+              'ToolKit agreed on', 'Schools requested on'],   // v9.22: ToolKit step and the request for schools
   'School Status': ['School ID', 'UDISE Code', 'School Name', 'Assigned to', 'Assigned on', 'Assigned by',
                     'Not willing', 'Not willing reason', 'Not willing by', 'Not willing on',
                     'Book given', 'Book date', 'Book by',
@@ -1034,6 +1035,7 @@ function assignSchools_(person, req) {
   });
   var n = setStatusMany_(give);
   if (n) log_(person.email, 'Schools given', n + ' to ' + to + (sup ? ' (supporting: ' + sup + ')' : '') + ': ' + Object.keys(give).join(', '));
+  if (n) afterGive_([to, sup]);   // v9.22: request closed, ToolKit step counted
   return { ok: true, given: n, skipped: skipped, ids: Object.keys(give), support: sup };
 }
 // Writes values for many schools at once (one read of School Status). Returns how many schools were written.
@@ -1114,6 +1116,7 @@ function reassign_(person, req) {
   });
   if (!Object.keys(put).length) throw new Error(skipped.length ? 'Not reassigned: ' + skipped.join('; ') : 'Choose at least one school.');
   var n = setStatusMany_(put);
+  afterGive_([to, sup !== 'keep' && sup !== 'clear' ? sup : '']);   // v9.22
   log_(person.email, 'Schools reassigned', n + ' to ' + to + (sup !== 'keep' ? ', supporting: ' + (sup === 'clear' ? 'none' : sup) : '') + ': ' + Object.keys(put).join(', '));
   if (req.alertId) { try { alertDone_(person, { visitId: req.alertId }); } catch (e) { /* the alert stays; the school is reassigned */ } }
   return { ok: true, reassigned: n, skipped: skipped, ids: Object.keys(put) };
@@ -1135,6 +1138,7 @@ function setSupport_(person, req) {
   });
   if (!Object.keys(put).length) throw new Error(skipped.length ? skipped.join('; ') : 'Choose at least one school.');
   var n = setStatusMany_(put);
+  if (sup) afterGive_([sup]);   // v9.22
   log_(person.email, sup ? 'Supporting volunteer set' : 'Supporting volunteer removed', (sup ? sup + ': ' : '') + Object.keys(put).join(', '));
   return { ok: true, changed: n, skipped: skipped, ids: Object.keys(put) };
 }
@@ -1373,6 +1377,69 @@ function saveDates_(person, req) {
   putRow_(sh, data, row._row, { 'Available dates (changed)': val, 'Dates changed by': req.reset ? '' : person.email, 'Dates changed on': req.reset ? '' : now_() });
   log_(person.email, 'Available dates changed', email + ': ' + (val || 'back to the form\'s dates'));
   return { ok: true, dates: dates, reset: !!req.reset, on: ist_(new Date(), 'd MMM yyyy') };
+}
+// v9.22: the ToolKit step. A volunteer opens the ToolKit (Complete Guide for School Visits), ticks
+// "I understood the ToolKit and am ready for school visits", then can request schools (alert to the coordinator).
+// "Done" = ticked, or marked when schools were given, or has schools now. So a volunteer whose schools are all
+// taken back is NOT asked again: they only see "Request schools" again.
+function toolkitOf_(person, nSchools) {
+  var data = read_(tab_('Vol tab')), row = mainRowOf_(data.rows, person.email) || {};
+  var a = get_(row, 'ToolKit agreed on'), q = get_(row, 'Schools requested on');
+  return { done: !!String(a || '').trim() || nSchools > 0, agreedOn: a instanceof Date ? ist_(a, 'd MMM yyyy') : '',
+           requestedOn: q instanceof Date ? ist_(q, 'd MMM yyyy, h:mm a') : String(clean_(q) || ''),
+           ready: data.head.indexOf('ToolKit agreed on') >= 0 };
+}
+function volRowWrite_(email, values) {
+  var sh = tab_('Vol tab'), data = read_(sh);
+  if (data.head.indexOf('ToolKit agreed on') < 0) throw new Error('Run setupAll once (adds the "ToolKit" columns to the Vol tab).');
+  var row = mainRowOf_(data.rows, email);
+  if (!row) throw new Error(email + ' is not in the Vol tab.');
+  putRow_(sh, data, row._row, values);
+  return row;
+}
+function toolkitAgree_(person) {
+  volRowWrite_(person.email, { 'ToolKit agreed on': now_() });
+  log_(person.email, 'ToolKit agreed', 'I understood the ToolKit and am ready for school visits');
+  return { ok: true, toolkit: toolkitOf_(person, schoolsOf_(person.email).length) };
+}
+function requestSchools_(person) {
+  var tk = toolkitOf_(person, schoolsOf_(person.email).length);
+  if (!tk.done) throw new Error('Please read the ToolKit and tick "I understood" first.');
+  volRowWrite_(person.email, { 'Schools requested on': now_() });
+  log_(person.email, 'Schools requested', 'Alert to the coordinator');
+  return { ok: true, toolkit: toolkitOf_(person, 0) };
+}
+function requestDone_(person, req) {
+  need_(person, 'Coordinator');
+  var e = email_(req.email), emails = scopeEmails_(person);
+  if (emails !== null && !emails[e]) throw new Error('Not your volunteer.');
+  volRowWrite_(e, { 'Schools requested on': '' });
+  log_(person.email, 'School request closed', e);
+  return { ok: true };
+}
+// Giving schools to someone closes their request and counts as the ToolKit step (column may be missing before setupAll).
+function afterGive_(emails) {
+  var sh = tab_('Vol tab'), data = read_(sh);
+  if (data.head.indexOf('ToolKit agreed on') < 0) return;
+  emails.filter(String).forEach(function (e) {
+    var row = mainRowOf_(data.rows, e);
+    if (!row) return;
+    var v = {};
+    if (String(get_(row, 'Schools requested on') || '').trim()) v['Schools requested on'] = '';
+    if (!String(get_(row, 'ToolKit agreed on') || '').trim()) v['ToolKit agreed on'] = 'Given schools';
+    if (Object.keys(v).length) putRow_(sh, data, row._row, v);
+  });
+}
+// setupAll: people who already have schools are marked as done once (they never see the ToolKit tick).
+function backfillToolkit_() {
+  var sh = tab_('Vol tab'), data = read_(sh), n = 0, has = {};
+  if (data.head.indexOf('ToolKit agreed on') < 0) return ['ToolKit: columns missing'];
+  allSchools_().forEach(function (s) { if (s.assignedTo) has[s.assignedTo] = true; if (s.supportTo) has[s.supportTo] = true; });
+  data.rows.forEach(function (r) {
+    var e = email_(get_(r, 'Login email'));
+    if (e && has[e] && !String(get_(r, 'ToolKit agreed on') || '').trim()) { putRow_(sh, data, r._row, { 'ToolKit agreed on': 'Had schools before the ToolKit step' }); n++; }
+  });
+  return ['ToolKit: ' + n + ' people with schools marked as done'];
 }
 // v9.16: the Phase 2 form's Calling Number may say "Same as WhatsApp number": then the WhatsApp number is shown.
 function phoneOf_(su) {
@@ -2004,8 +2071,23 @@ function alerts_(person) {
                           reason: clean_(get_(r, 'Not willing reason')), by: email_(get_(r, 'Not willing by')),
                           on: on instanceof Date ? ist_(on, 'd MMM yyyy') : '' });
   });
+  // v9.22: volunteers who read the ToolKit and asked for schools (their coordinator; the admins see everyone,
+  // including volunteers who have no coordinator yet)
+  out.requests = [];
+  var vrows = read_(tab_('Vol tab')), used = {};
+  if (vrows.head.indexOf('Schools requested on') >= 0) {
+    vrows.rows.forEach(function (r) { var e = email_(get_(r, 'Login email')); if (e && !used[e]) used[e] = mainRowOf_(vrows.rows, e)._row; });
+    vrows.rows.forEach(function (r) {
+      var e = email_(get_(r, 'Login email')), on = get_(r, 'Schools requested on');
+      if (!e || used[e] !== r._row || !on || !/^active$/i.test(String(clean_(get_(r, 'Status')) || 'Active'))) return;
+      if (emails !== null && !emails[e]) return;
+      out.requests.push({ email: e, name: clean_(get_(r, 'Name')) || e, coordinator: email_(get_(r, 'Coordinator')),
+                          on: on instanceof Date ? ist_(on, 'd MMM yyyy, h:mm a') : String(clean_(on)) });
+    });
+  }
   return out;
 }
+function alertTotal_(a) { return a.alerts.length + (a.requests ? a.requests.length : 0); }
 // ===== END 65.1 =====
 
 // ===== START 65.2 Mark an alert as done =====
@@ -2426,6 +2508,8 @@ function setupAll() {
   lines = lines.concat(addOwnerAndPlaceholders_());
   var r = refreshVolTab();
   lines.push('Vol tab: ' + r.added + ' sign-ups added' + (r.note ? ' (' + r.note + ')' : ''));
+  fresh_();
+  lines = lines.concat(backfillToolkit_());   // v9.22
   lines = lines.concat(startVolRefresh_());
   // forget the short-term memories, so the app reads everything fresh
   ['schools', 'sd'].forEach(function (k) { cacheDrop_(cacheKey_(k)); });
@@ -2637,17 +2721,20 @@ function handle_(req) {
 
     switch (action) {
       case 'me':
-        var st = settings_();
-        return { ok: true, person: person, session: makeSession_(person.email), today: ist_(new Date(), 'yyyy-MM-dd'), clientId: prop_(PROP.OAUTH_CLIENT_ID), version: APP_VERSION,
-                 schools: schoolsOf_(person.email),
+        var st = settings_(), mine = schoolsOf_(person.email);
+        return { ok: true, person: person, toolkit: toolkitOf_(person, mine.length), session: makeSession_(person.email), today: ist_(new Date(), 'yyyy-MM-dd'), clientId: prop_(PROP.OAUTH_CLIENT_ID), version: APP_VERSION,
+                 schools: mine,
                  settings: { mapVolunteers: st.MAP_VOLUNTEERS, mapCoordinators: st.MAP_COORDINATORS,
                              visitFormVolunteers: st.VISIT_FORM_VOLUNTEERS, visitFormCoordinators: st.VISIT_FORM_COORDINATORS,
                              schoolsGuide: st.SCHOOLS_PER_VOLUNTEER_GUIDE, visitDueDays: num_(st.VISIT_DUE_DAYS) || 120,
                              callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72 },
-                 alertCount: person.role === 'Volunteer' ? 0 : alerts_(person).alerts.length };
-      case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: ac.alerts.length, notWilling: ac.notWilling.length };
+                 alertCount: person.role === 'Volunteer' ? 0 : alertTotal_(alerts_(person)) };
+      case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: alertTotal_(ac), notWilling: ac.notWilling.length };
+      case 'toolkitAgree':  return toolkitAgree_(person);           // v9.22
+      case 'requestSchools': return requestSchools_(person);        // v9.22
+      case 'requestDone':   return requestDone_(person, req);       // v9.22
       case 'warm':          allSchools_(); return { ok: true };   // fills the short-term memory after a save
-      case 'mySchools':     return { ok: true, schools: schoolsOf_(person.email) };
+      case 'mySchools':     var ms = schoolsOf_(person.email); return { ok: true, schools: ms, toolkit: toolkitOf_(person, ms.length) };
       case 'school':        return { ok: true, school: schoolPage_(person, req.schoolId) };
       case 'saveCall':      return saveCall_(person, req);
       case 'saveLocation':  return saveLocation_(person, req);

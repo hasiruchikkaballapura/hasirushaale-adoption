@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-02 v9.21">
+<meta name="app-version" content="2026-12-04 v9.22">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -275,7 +275,8 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 // Paste the web app link (it ends in /exec) between the quotes.
 var CONFIG = {
   EXEC_URL: 'https://script.google.com/macros/s/AKfycbwiPbvvTZoShDMtUDFjSLNMj7LEsSot4F2M30UUgO7pxoUXj93vypjB04l_991g8oBq/exec',
-  A4_FORM_FILE: 'a4-visit-form.pdf'     // the printable A4 form, kept in the same GitHub folder
+  A4_FORM_FILE: 'a4-visit-form.pdf',    // the printable A4 form, kept in the same GitHub folder
+  TOOLKIT_FILE: 'school-visit-guide.pdf'  // v9.22: the ToolKit (Complete Guide for School Visits), same folder
 };
 /* ===== END P2.1 ===== */
 
@@ -357,6 +358,7 @@ function loadMe() {
     APP.me = res.person; APP.settings = res.settings || {};
     if (res.session) { APP.token = res.session; try { localStorage.setItem('hs_session', res.session); } catch (e) { } }   // v9.10
     APP.mySchools = res.schools || null;             // My schools come with the sign-in, saving one wait
+    APP.toolkit = res.toolkit || null;               // v9.22
     APP.preSchools = true;
     APP.alertCount = res.alertCount || 0; APP.alertT = Date.now();
     if (res.clientId) APP.clientId = res.clientId;
@@ -374,6 +376,8 @@ var WORDS = {
   tabVolunteer: 'Your Adopted Schools', tabCoordinator: 'Coordinator', tabAdmin: 'Admin', tabMap: 'Map', tabFaq: 'FAQs',
   mySchools: 'My schools',
   noSchools: 'No schools are assigned to you yet. Your coordinator will assign them soon.',
+  toolkitTitle: '📘 ToolKit: Complete Guide for School Visits',   // v9.22
+  toolkitOk: 'I understood the ToolKit and am ready for school visits',
   noOwnSchools: 'You have no schools of your own. This tab shows only the schools you adopt yourself. Your volunteers\' schools are in the Coordinator tab.',
   caution: 'Not ready or merged: take care before assigning',
   notWilling: 'School not willing to support',
@@ -427,8 +431,8 @@ function screenMySchools() {
   apiCall('mySchools').then(function (res) {
     var here = APP.where.top === 'vol' && !APP.where.sub;
     if (!res.ok) { if (here && !APP.mySchools) setMain('<div class="msg bad">' + esc(res.error) + '</div>'); return; }
-    var changed = JSON.stringify(res.schools) !== JSON.stringify(APP.mySchools);
-    APP.mySchools = res.schools || [];
+    var changed = JSON.stringify(res.schools) !== JSON.stringify(APP.mySchools) || JSON.stringify(res.toolkit) !== JSON.stringify(APP.toolkit);
+    APP.mySchools = res.schools || []; APP.toolkit = res.toolkit || APP.toolkit;
     if (here && changed) drawMySchools(APP.mySchools);
   });
 }
@@ -461,8 +465,16 @@ function wireDayBefore() {
   });
 }
 function drawMySchools(list) {
-  var h = '<h2>' + WORDS.mySchools + '</h2>' + dayBeforeHtml();
-  if (!list.length) { setMain(h + '<div class="card">' + (APP.me.role === 'Volunteer' ? WORDS.noSchools : WORDS.noOwnSchools) + '</div>'); wireDayBefore(); return; }
+  // v9.22: Namaskaram → ToolKit (always) → for a volunteer without schools: tick "I understood", then Request schools →
+  // once schools are given, the request goes away and the school list shows (as before).
+  var tk = APP.toolkit || { done: true }, vol = APP.me.role === 'Volunteer';
+  var h = '<h2>' + WORDS.mySchools + '</h2><p>Namaskaram, <b>' + esc(APP.me.name || '') + '</b> 🙏</p>' + toolkitHtml(tk, vol);
+  if (!list.length) {
+    if (vol && !tk.done) { setMain(h); wireToolkit(); return; }
+    setMain(h + (vol ? requestHtml(tk) : '<div class="card">' + WORDS.noOwnSchools + '</div>'));
+    wireToolkit(); return;
+  }
+  h += dayBeforeHtml();
   h += '<p class="small">' + list.length + ' school' + (list.length === 1 ? '' : 's') + ' adopted. Tap a school to open it (or open it in a new tab).</p>';
   // v9.19: the schools are shown by group (Vol N · taluk), as they were given
   var groups = [], byKey = {};
@@ -489,8 +501,43 @@ function drawMySchools(list) {
   });
   setMain(h);
   wireDayBefore();
+  wireToolkit();
   wireOpenLinks(document.getElementById('main'));
   restoreScroll();
+}
+// v9.22: the ToolKit card (stays on top for good) and the "Request schools" card
+function toolkitHtml(tk, vol) {
+  var ask = vol && !tk.done;
+  return '<div class="card" id="toolkitbox"><h3>' + WORDS.toolkitTitle + '</h3>' +
+    '<p class="small">Read it before your school visits: calling the HM, what to carry, the session plan, games, quiz, Miracle of Mind, the sapling check and what to do after the visit.</p>' +
+    '<a class="btn primary" href="' + esc(CONFIG.TOOLKIT_FILE) + '" target="_blank" rel="noopener" id="tkopen">📖 Open the ToolKit</a>' +
+    (ask ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="tkok"> <span><b>' + esc(WORDS.toolkitOk) + '</b></span></label>' +
+      '<button class="btn primary" type="button" id="tksave" disabled style="margin-top:8px">Submit</button><div id="tkmsg"></div>'
+      : (vol && tk.agreedOn ? '<p class="small" style="margin-top:8px">✓ You confirmed on ' + esc(tk.agreedOn) + ': ' + esc(WORDS.toolkitOk) + '.</p>' : '')) + '</div>';
+}
+function requestHtml(tk) {
+  if (tk.requestedOn) return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><div class="msg good">✓ Requested on ' + esc(tk.requestedOn) + '. Your coordinator will give you schools soon.</div></div>';
+  return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><p>When you are ready for school visits, ask your coordinator for schools. They get an alert.</p>' +
+    '<button class="btn primary" type="button" id="tkreq">Request schools</button><div id="reqmsg"></div></div>';
+}
+function wireToolkit() {
+  var ok = document.getElementById('tkok'), save = document.getElementById('tksave');
+  if (ok) ok.addEventListener('change', function () { save.disabled = !ok.checked; });
+  if (save) save.addEventListener('click', function () {
+    save.disabled = true;
+    apiCall('toolkitAgree').then(function (r) {
+      if (!r.ok) { save.disabled = false; document.getElementById('tkmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
+      APP.toolkit = r.toolkit; toast('Thank you! You can now request schools.'); drawMySchools(APP.mySchools || []);
+    });
+  });
+  var rq = document.getElementById('tkreq');
+  if (rq) rq.addEventListener('click', function () {
+    rq.disabled = true;
+    apiCall('requestSchools').then(function (r) {
+      if (!r.ok) { rq.disabled = false; document.getElementById('reqmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
+      APP.toolkit = r.toolkit; toast('Request sent to your coordinator.'); drawMySchools(APP.mySchools || []);
+    });
+  });
 }
 // v9.19: "Partner: …" on the main volunteer's school, "You support …" on the supporting volunteer's
 function pairChip(s) {
@@ -2201,8 +2248,17 @@ function alertsBlock(boxId, full) {
   apiCall('alerts').then(function (res) {
     var box = document.getElementById(boxId);
     if (!box || !res.ok) return;
-    setAlertCount(res.alerts.length);
+    var reqs = res.requests || [];
+    setAlertCount(res.alerts.length + reqs.length);
     var h = '';
+    if (reqs.length) {   // v9.22: volunteers who read the ToolKit and asked for schools
+      h += '<h3>🙋 School requests (<span id="rcount">' + reqs.length + '</span>)</h3>' + reqs.map(function (q) {
+        return '<div class="alert-row"><b>' + esc(q.name) + '</b> <span class="small">' + esc(q.email) + '</span>' +
+          '<div class="small">Read the ToolKit and asked for schools on ' + esc(q.on) + (q.coordinator ? '' : ' · no coordinator yet') + '</div>' +
+          '<button class="btn sm primary" type="button" data-rgive="' + esc(q.email) + '" style="margin-top:4px">Give schools</button> ' +
+          '<button class="btn sm" type="button" data-rdone="' + esc(q.email) + '" style="margin-top:4px">Mark done</button></div>';
+      }).join('');
+    }
     if (res.alerts.length) {
       h += '<h3>⚠ ' + WORDS.alertsTitle + ' (<span id="acount">' + res.alerts.length + '</span>)</h3>' + res.alerts.slice(0, full ? 200 : 30).map(function (a) {
         return '<div class="alert-row"><b>' + esc(a.kinds.join(' · ')) + '</b> · <a class="link" href="' + schoolHref(a.schoolId) + '" data-open="' + a.schoolId + '">' + esc(a.school) + '</a>' +
@@ -2220,6 +2276,20 @@ function alertsBlock(boxId, full) {
     if (!h && full) h = '<div class="card">Nothing needs attention right now.' + (APP.me.role === 'Coordinator' ? ' (Only your own volunteers\' schools are shown here.)' : '') + '</div>';
     box.innerHTML = h ? '<div style="margin-bottom:16px">' + h + '</div>' : '';
     wireOpenLinks(box);
+    Array.prototype.forEach.call(box.querySelectorAll('[data-rgive]'), function (b) {   // v9.22: Assignments with the person chosen
+      b.addEventListener('click', function () { APP.giveTo = b.dataset.rgive; APP.usePref = false; location.hash = APP.where.top + '/assign'; });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-rdone]'), function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        apiCall('requestDone', { email: b.dataset.rdone }).then(function (r) {
+          if (!r.ok) { b.disabled = false; toast(r.error); return; }
+          var row = b.closest('.alert-row'); if (row) row.remove();
+          var c = document.getElementById('rcount'); if (c) c.textContent = String(Math.max(0, Number(c.textContent) - 1));
+          setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
+        });
+      });
+    });
     Array.prototype.forEach.call(box.querySelectorAll('[data-areassign]'), function (b) {   // v9.19: "date not suitable" → reassign the school
       b.addEventListener('click', function () {
         var a = res.alerts.filter(function (x) { return x.visitId === b.dataset.areassign; })[0]; if (!a) return;
@@ -2676,6 +2746,7 @@ var FAQS = [
     ['How often should I call my school?', 'About once a month. The school shows <b>Call due</b> when 30 days have passed since the last call.'],
     ['How do I log a call?', 'Open the school and tap <b>+ Log a call</b>. Choose who you spoke to and how, write short notes, and add the date of your next visit if one was fixed. Then tap Save.'],
     ['What do the ticks in the call log mean?', '<b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: tick these when something needs action. Your coordinator gets an alert.<br><b>School not willing to support</b>: tick it only if the school says it does not want to continue, and write the reason in the notes.'],
+    ['Where is the ToolKit (Complete Guide for School Visits)?', 'On top of <b>Your Adopted Schools</b>: tap <b>📖 Open the ToolKit</b>. New volunteers read it, tick <b>' + 'I understood the ToolKit and am ready for school visits' + '</b>, tap Submit, then <b>Request schools</b>: your coordinator gets an alert and gives you schools.'],
     ['What if the school asks for a different date that does not suit me?', 'In the call log tick <b>' + 'School is asking for a different date (not suitable for me)' + '</b> and write the date they asked for in the notes. Your coordinator gets an alert and can give the school to another volunteer.'],
     ['My school shows "Partner" or "You are the supporting volunteer". What does it mean?', 'Two volunteers go to this school as a pair. The school is in both your lists and either of you can record the visit. Fill the visit form <b>once</b> for the pair: if your partner already filled it, the app tells you and lets you open and change their form.'],
     ['What happens after I tick Follow up?', 'It shows as an orange ⚠ label on the school and in your coordinator\'s Alerts list. Your coordinator will take it forward, so write clearly what needs to be done.']
