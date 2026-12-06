@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-04 v9.23">
+<meta name="app-version" content="2026-12-06 v9.24">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -361,6 +361,7 @@ function loadMe() {
     APP.toolkit = res.toolkit || null;               // v9.22
     APP.preSchools = true;
     APP.alertCount = res.alertCount || 0; APP.alertT = Date.now();
+    APP.counts = res.counts || {};                   // v9.24: numbers on Corrections and Volunteers
     if (res.clientId) APP.clientId = res.clientId;
     document.getElementById('top').hidden = false;
     document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
@@ -1701,6 +1702,7 @@ function personPanel(v) {
   if (v.needsOrient) h += '<div class="msg warn">🆕 New volunteer: please call ' + esc(v.name) + (v.phone ? ' (' + phoneLinks(v.phone) + ')' : '') + ', welcome them and explain the process (ToolKit → Request schools).' +   // v9.23
     ' <button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '">Called and oriented ✓</button></div>';
   else if (v.orientedOn) h += '<div class="small">✓ Oriented on ' + esc(v.orientedOn) + '</div>';
+  h += volCard(v);   // v9.24
   h += '<h4>Schools</h4>' + schoolRows(v);
   h += datesPanel(v);   // v9.19
   h += '<h4>Private remarks <span class="small">(only coordinators and the office see these)</span></h4>' +
@@ -1762,6 +1764,7 @@ function wireOriented(root, after) {   // v9.23
       apiCall('oriented', { email: b.dataset.orient }).then(function (r) {
         if (!r.ok) { b.disabled = false; toast(r.error); return; }
         (APP.vols || []).forEach(function (v) { if (v.email === b.dataset.orient) { v.needsOrient = false; v.orientedOn = 'today'; } });
+        APP.counts = APP.counts || {}; APP.counts.newVols = Math.max(0, (APP.counts.newVols || 1) - 1);   // v9.24
         setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
         toast('Marked as oriented.'); after(b);
       });
@@ -1853,6 +1856,7 @@ function loadDashboard() {
       tile(fmtN(d.a4Waiting), 'A4 forms waiting for the office') + tile(fmtN(d.correctionsWaiting), 'corrections waiting') +
       tile(fmtN(o.groupsFree), 'groups with no volunteer yet', 'of ' + fmtN(o.groups)) + tile(fmtN(o.caution), 'not ready or merged') +
       tile(fmtN(o.inactive), 'inactive in the Vol tab') + tile(fmtN(o.emailChecks), 'emails to check') + '</div>';
+    h += '<h3 style="margin-top:18px">Coordinators\' view</h3><div id="cdash"></div>';   // v9.24
     h += '<h3 style="margin-top:18px">Switches</h3><div class="card"><p class="small">Changes take effect the next time a person opens the app.</p>' +
       [['VISIT_FORM_VOLUNTEERS', 'Record your visit for volunteers'], ['VISIT_FORM_COORDINATORS', 'Record your visit for coordinators (their own schools)'],
        ['MAP_VOLUNTEERS', 'Map tab for volunteers'], ['MAP_COORDINATORS', 'Map tab for coordinators']].map(function (k) {
@@ -1861,6 +1865,7 @@ function loadDashboard() {
           '<button class="btn sm' + (on ? ' primary' : '') + '" type="button" data-switch="' + k[0] + '" data-to="' + (on ? 'Off' : 'On') + '">' + (on ? 'On' : 'Off') + '</button></div>';
       }).join('') + '<p class="small" style="margin-top:8px">The admin and the office can always enter visits.</p></div>';
     box.innerHTML = h;
+    coordDashBlock('cdash');   // v9.24
     var up = document.getElementById('dup');
     if (up) up.addEventListener('click', function () { if (DASH.hobli) DASH.hobli = ''; else DASH.taluk = ''; box.innerHTML = '<p class="small">Loading…</p>'; loadDashboard(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-drill]'), function (tr) {
@@ -1883,6 +1888,110 @@ function loadDashboard() {
   });
 }
 /* ===== END P7.2 ===== */
+
+/* ===== START P7.2b Coordinator dashboard and volunteer card (v9.24) ===== */
+// Dates filter both the schools given (allocated) and the visits, calls and A4 forms.
+var CDASH = { from: '', to: '', coord: '', show: '' };
+function screenCoordDash() {
+  setMain(subTabs() + '<h2>Dashboard</h2><p class="small">Your volunteers: schools given, schools visited and who has visited. Choose dates to see a week or a month.</p><div id="cdash"><p class="small">Loading…</p></div>');
+  wireSubTabs();
+  coordDashBlock('cdash');
+}
+function isoDay(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function coordDashBlock(boxId) {
+  var box = document.getElementById(boxId);
+  if (!box) return;
+  box.innerHTML = '<p class="small">Loading…</p>';
+  apiCall('coordDash', { filters: CDASH }).then(function (res) {
+    box = document.getElementById(boxId);
+    if (!box) return;
+    if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
+    APP.cdash = res;
+    var t = res.total, isAdmin = APP.me.role === 'Admin';
+    var tile = function (n, l, s, warn) { return '<div class="tile"' + (warn ? ' style="border-color:var(--warn,#c80)"' : '') + '><div class="n">' + n + '</div><div class="l">' + l + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
+    var range = res.from || res.to ? (res.from ? niceDate(res.from) : 'start') + ' – ' + (res.to ? niceDate(res.to) : 'today') : 'all dates';
+    var h = '<div class="filters" id="cdf">' +
+      (isAdmin ? '<select id="cdcoord"><option value="">All coordinators</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (CDASH.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
+      '<label class="small" style="display:inline-flex;gap:6px;align-items:center">From <input type="date" id="cdfrom" value="' + esc(CDASH.from) + '"></label>' +
+      '<label class="small" style="display:inline-flex;gap:6px;align-items:center">To <input type="date" id="cdto" value="' + esc(CDASH.to) + '"></label>' +
+      '<button class="btn sm" type="button" data-cdq="7">Last 7 days</button><button class="btn sm" type="button" data-cdq="month">This month</button><button class="btn sm" type="button" data-cdq="all">All dates</button></div>';
+    h += '<p class="small">Showing: <b>' + esc(range) + '</b>' + (isAdmin && CDASH.coord ? ' · ' + esc((res.coords.filter(function (c) { return c.email === CDASH.coord; })[0] || {}).name || '') : '') + '</p>';
+    h += '<div class="grid-tiles">' +
+      tile(fmtN(t.allocated), 'schools given', res.from || res.to ? 'in these dates' : 'held now') +
+      tile(fmtN(t.schoolsVisited), 'schools visited') +
+      tile(fmtN(t.volsVisited) + ' <span class="small">of ' + fmtN(t.withSchools) + '</span>', 'volunteers who visited', 'of those with schools') +
+      tile(fmtN(t.visits), 'visit forms filled') + tile(fmtN(t.a4), 'A4 forms uploaded') + tile(fmtN(t.calls), 'calls logged') +
+      tile(fmtN(t.notVisited), 'have schools, no visit yet', t.notVisited ? 'follow up with them' : '', t.notVisited > 0) + '</div>';
+    h += '<div class="filters" style="margin-top:12px"><select id="cdshow">' + [['', 'All volunteers (' + t.volunteers + ')'], ['novisit', 'Have schools, no visit'], ['visited', 'Visited'], ['noschool', 'No schools']].map(function (o) {
+      return '<option value="' + o[0] + '"' + (CDASH.show === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div><div id="cdlist"></div>';
+    box.innerHTML = h;
+    drawCoordDashList();
+    var reload = function () { coordDashBlock(boxId); };
+    document.getElementById('cdfrom').addEventListener('change', function () { CDASH.from = this.value; reload(); });
+    document.getElementById('cdto').addEventListener('change', function () { CDASH.to = this.value; reload(); });
+    var cc = document.getElementById('cdcoord'); if (cc) cc.addEventListener('change', function () { CDASH.coord = this.value; reload(); });
+    document.getElementById('cdshow').addEventListener('change', function () { CDASH.show = this.value; drawCoordDashList(); });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-cdq]'), function (b) {
+      b.addEventListener('click', function () {
+        var now = new Date(todayIST() + 'T12:00:00'), q = b.dataset.cdq;
+        if (q === 'all') { CDASH.from = ''; CDASH.to = ''; }
+        else if (q === '7') { CDASH.from = isoDay(new Date(now.getTime() - 6 * 86400000)); CDASH.to = isoDay(now); }
+        else { CDASH.from = isoDay(new Date(now.getFullYear(), now.getMonth(), 1, 12)); CDASH.to = isoDay(now); }
+        reload();
+      });
+    });
+  });
+}
+function drawCoordDashList() {
+  var res = APP.cdash, el = document.getElementById('cdlist');
+  if (!res || !el) return;
+  var isAdmin = APP.me.role === 'Admin';
+  var list = res.rows.filter(function (r) {
+    return CDASH.show === 'novisit' ? r.held && !r.visits : CDASH.show === 'visited' ? r.visits > 0 : CDASH.show === 'noschool' ? !r.held : true;
+  });
+  var h = '<p class="small">' + list.length + ' shown. Tap a name to see their volunteer card.</p><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>Phone</th>' + (isAdmin && !CDASH.coord ? '<th>Coordinator</th>' : '') +
+    '<th class="n">Schools now</th><th class="n">Given' + (res.from || res.to ? ' (dates)' : '') + '</th><th class="n">Schools visited</th><th class="n">Visit forms</th><th class="n">A4</th><th class="n">Calls</th><th>Last visit</th><th></th></tr></thead><tbody>';
+  list.forEach(function (r, i) {
+    var st = !r.held ? (r.requestedOn ? chip('Asked for schools', 'warn') : chip('No schools', '')) : r.visits ? chip('Visiting', 'good') : chip('No visit yet', 'bad');
+    h += '<tr><td>' + (i + 1) + '</td><td><button class="link" type="button" data-vcard="' + esc(r.email) + '"><b>' + esc(r.name) + '</b></button>' + (r.cluster ? '<div class="small">📍 ' + esc([r.centre, r.cluster].filter(String).join(' · ')) + '</div>' : '') + '</td>' +
+      '<td>' + (r.phone ? phoneLinks(r.phone) : '-') + '</td>' + (isAdmin && !CDASH.coord ? '<td>' + esc(r.coordinatorName || '-') + '</td>' : '') +
+      '<td class="n">' + r.held + '</td><td class="n">' + r.allocated + '</td><td class="n">' + r.schoolsVisited + '</td><td class="n">' + r.visits + '</td><td class="n">' + r.a4 + '</td><td class="n">' + r.calls + '</td>' +
+      '<td>' + (r.lastVisit ? esc(niceDate(r.lastVisit)) : '-') + '</td><td>' + st + '</td></tr>';
+  });
+  el.innerHTML = h + '</tbody></table></div>';
+  Array.prototype.forEach.call(el.querySelectorAll('[data-vcard]'), function (b) { b.addEventListener('click', function () { volCardModal(b.dataset.vcard); }); });
+}
+// The volunteer card: what they filled in the Phase 2 form, plus where they are in the process.
+function volCard(v) {
+  var f = v.form || {}, row = function (k, val) { return val ? '<div><dt>' + esc(k) + '</dt><dd>' + val + '</dd></div>' : ''; };
+  var avail = f.duration ? esc(f.duration) + (f.checkIn ? ': ' + esc(f.checkIn) + ' to ' + esc(f.checkOut || '?') : '') : '';
+  var h = '<div class="card volcard" style="margin:8px 0"><h4 style="margin-top:0">📋 Volunteer card</h4>';
+  if (!f.filled) h += '<p class="small">Did not fill the Phase 2 form' + (f.addedBy ? ' (in the list from: ' + esc(f.addedBy) + (f.addedOn ? ', ' + esc(f.addedOn) : '') + ')' : '') + '.</p>';
+  h += '<dl class="kv">' + row('Name', esc(v.name)) + row('Email', esc(v.email)) +
+    row('Phone', v.phone ? phoneLinks(v.phone) : '') + row('WhatsApp', f.whatsapp ? esc(f.whatsapp) + ' <a class="btn sm" href="https://wa.me/' + (function (d) { return d.length === 10 ? '91' + d : d; })(f.whatsapp.replace(/\D/g, '')) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+    row('Gender', esc(f.gender)) + row('Age', esc(f.age)) + row('Languages', esc(f.languages)) + row('Inner Engineering done', esc(f.innerEngineering)) +
+    row('Lives in', esc(f.residence)) + row('Nearest centre', esc([v.centre, v.cluster].filter(String).join(' · '))) + row('Commute', esc(f.commute)) +
+    row('Availability', avail) + row('Available dates', v.dates && v.dates.length ? esc(datesText(v.dates)) + (v.datesChanged ? ' ' + chip('changed', 'warn') : '') : esc(f.dayDates)) +
+    row('Bluetooth speaker', esc(f.speaker)) + row('Registered on', esc(f.registeredOn)) + row('Coordinator', esc(v.coordinatorName)) +
+    row('ToolKit', f.toolkitOn ? '✓ ' + esc(f.toolkitOn) : 'Not yet') + row('Asked for schools', esc(f.requestedOn)) +
+    row('Schools', String(v.schools) + (v.supporting ? ' (+' + v.supporting + ' as partner)' : '') + ' · visited ' + v.visited) + '</dl></div>';
+  return h;
+}
+function volCardModal(email) {
+  var show = function () {
+    var v = (APP.vols || []).filter(function (x) { return x.email === email; })[0];
+    if (!v) { toast('Not found.'); return; }
+    var m = document.createElement('div'); m.className = 'map-modal'; m.id = 'vcardmodal';
+    m.innerHTML = '<div class="map-note" style="max-width:640px;max-height:90vh;overflow:auto">' + volCard(v) + '<div style="text-align:right;margin-top:8px"><button class="btn" type="button" id="vcclose">Close</button></div></div>';
+    document.body.appendChild(m);
+    var close = function () { m.remove(); };
+    document.getElementById('vcclose').addEventListener('click', close);
+    m.addEventListener('click', function (e) { if (e.target === m) close(); });
+  };
+  if (APP.vols && APP.volsT && Date.now() - APP.volsT < 300000) return show();
+  apiCall('volunteers').then(function (r) { if (!r.ok) { toast(r.error); return; } APP.vols = r.volunteers || []; APP.volsT = Date.now(); show(); });
+}
+/* ===== END P7.2b ===== */
 
 /* ===== START P7.3 Assignments (by group or one by one) ===== */
 // Admin: any school to anyone. Coordinator: free schools to their own volunteers (or themselves).
@@ -2251,7 +2360,7 @@ function alertsBanner(boxId) {
   apiCall('alertCount').then(function (r) {
     var box = document.getElementById(boxId);
     if (!box || !r.ok) return;
-    setAlertCount(r.alerts);
+    setAlertCount(r.alerts, r.counts);
     if (!r.alerts && !r.notWilling) { box.innerHTML = ''; return; }
     box.innerHTML = '<div class="alert-banner' + (r.alerts ? '' : ' bad') + '"><b>⚠ ' + (r.alerts ? r.alerts + ' need' + (r.alerts === 1 ? 's' : '') + ' attention' : '') +
       (r.alerts && r.notWilling ? ' · ' : '') + (r.notWilling ? r.notWilling + ' not willing to support' : '') + '</b>' +
@@ -2260,16 +2369,27 @@ function alertsBanner(boxId) {
   });
 }
 // the red number on the tabs
-function setAlertCount(n) {
+function setAlertCount(n, counts) {
   APP.alertCount = n || 0; APP.alertT = Date.now();
-  var badge = APP.alertCount ? '<span class="badge">' + APP.alertCount + '</span>' : '';
+  if (counts) APP.counts = counts;
+  var top = topBadgeN(), badge = top ? '<span class="badge">' + top + '</span>' : '';
   Array.prototype.forEach.call(document.querySelectorAll('#tabs [data-tab=admin], #tabs [data-tab=coord]'), function (b) { b.innerHTML = WORDS[TOP[b.dataset.tab].label] + badge; });
-  Array.prototype.forEach.call(document.querySelectorAll('[data-sub$="/alerts"]'), function (b) { b.innerHTML = 'Alerts' + badge; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-sub]'), function (b) {   // v9.24: Alerts, Corrections, Volunteers each show their own number
+    var k = b.dataset.sub.split('/')[1], t = (TOP[b.dataset.sub.split('/')[0]].subs.filter(function (x) { return x[0] === k; })[0] || [])[1];
+    if (t) b.innerHTML = esc(t) + subBadge(k);
+  });
 }
+// v9.24: the red numbers. Top tab = alerts + corrections waiting; each sub-tab its own.
+function subBadgeN(k) {
+  var c = APP.counts || {};
+  return k === 'alerts' ? (APP.alertCount || 0) : k === 'corrections' ? (c.corrections || 0) : k === 'volunteers' ? (c.newVols || 0) : 0;
+}
+function subBadge(k) { var n = subBadgeN(k); return n ? '<span class="badge">' + n + '</span>' : ''; }
+function topBadgeN() { return (APP.alertCount || 0) + ((APP.counts || {}).corrections || 0); }
 function refreshAlertCount() {
   if (!APP.me || APP.me.role === 'Volunteer' || Date.now() - (APP.alertT || 0) < 60000) return;
   APP.alertT = Date.now();
-  apiCall('alertCount').then(function (r) { if (r.ok) setAlertCount(r.alerts); });
+  apiCall('alertCount').then(function (r) { if (r.ok) setAlertCount(r.alerts, r.counts); });
 }
 function alertsBlock(boxId, full) {
   apiCall('alerts').then(function (res) {
@@ -2491,7 +2611,8 @@ function drawCorrections() {
         var c = res.pending.filter(function (x) { return x.id === b.dataset.id; })[0];
         res.pending = res.pending.filter(function (x) { return x !== c; });
         if (c) { c.status = b.dataset.dec === 'Approve' ? 'Approved' : 'Rejected'; c.decidedBy = APP.me.email; c.decidedOn = r.decidedOn || ''; res.done.unshift(c); APP.pages = {}; }
-        toast(b.dataset.dec === 'Approve' ? 'Approved.' : 'Rejected.'); warmSoon(); drawCorrections();
+        APP.counts = APP.counts || {}; APP.counts.corrections = Math.max(0, (APP.counts.corrections || 1) - 1);   // v9.24
+        toast(b.dataset.dec === 'Approve' ? 'Approved.' : 'Rejected.'); warmSoon(); drawCorrections(); setAlertCount(APP.alertCount);
       });
     });
   });
@@ -2848,7 +2969,7 @@ function screenFaqs() {
 // phone's Back button moves back inside the app instead of closing it.
 var TOP = {
   vol: { label: 'tabVolunteer', roles: ['Volunteer', 'Coordinator', 'Admin'] },
-  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['corrections', 'Corrections']] },
+  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['corrections', 'Corrections']] },
   admin: { label: 'tabAdmin', roles: ['Admin'], subs: [['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['volunteers', 'Volunteers'], ['coordinators', 'Coordinators'], ['a4', 'A4 forms'], ['corrections', 'Corrections']] },
   map: { label: 'tabMap', roles: ['Volunteer', 'Coordinator', 'Admin'] },
   faq: { label: 'tabFaq', roles: ['Volunteer', 'Coordinator', 'Admin'] }
@@ -2863,7 +2984,7 @@ function myTops() {
 }
 function buildTabs() {
   document.getElementById('tabs').innerHTML = myTops().map(function (k) {
-    return '<button role="tab" type="button" data-tab="' + k + '">' + WORDS[TOP[k].label] + ((k === 'admin' || k === 'coord') && APP.alertCount ? '<span class="badge">' + APP.alertCount + '</span>' : '') + '</button>';
+    return '<button role="tab" type="button" data-tab="' + k + '">' + WORDS[TOP[k].label] + ((k === 'admin' || k === 'coord') && topBadgeN() ? '<span class="badge">' + topBadgeN() + '</span>' : '') + '</button>';
   }).join('');
   Array.prototype.forEach.call(document.querySelectorAll('#tabs button'), function (b) {
     b.addEventListener('click', function () { location.hash = b.dataset.tab; });
@@ -2873,7 +2994,7 @@ function subTabs() {
   var top = APP.where.top, t = TOP[top];
   if (!t || !t.subs) return '';
   return '<div class="subtabs">' + t.subs.map(function (s) {
-    return '<button type="button" data-sub="' + top + '/' + s[0] + '" aria-selected="' + (APP.where.sub === s[0]) + '">' + s[1] + (s[0] === 'alerts' && APP.alertCount ? '<span class="badge">' + APP.alertCount + '</span>' : '') + '</button>';
+    return '<button type="button" data-sub="' + top + '/' + s[0] + '" aria-selected="' + (APP.where.sub === s[0]) + '">' + s[1] + subBadge(s[0]) + '</button>';
   }).join('') + '</div>';
 }
 function wireSubTabs() {
@@ -2905,7 +3026,7 @@ function route() {
   if (top === 'map') return screenMap();
   if (top === 'faq') return screenFaqs();
   if (sub === 'volunteers') return screenVolunteers();
-  if (sub === 'dashboard') return screenDashboard();
+  if (sub === 'dashboard') return top === 'coord' ? screenCoordDash() : screenDashboard();   // v9.24
   if (sub === 'a4') return screenA4List();
   if (sub === 'assign') return screenAssign();
   if (sub === 'coordinators') return screenCoordinators();

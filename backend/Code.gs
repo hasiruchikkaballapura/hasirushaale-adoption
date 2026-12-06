@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-04 v9.23';
+var APP_VERSION = '2026-12-06 v9.24';
 // ===== END 0.0 =====
 
 
@@ -587,6 +587,7 @@ function readAllSchools_() {
     s.assignedTo = email_(get_(st, 'Assigned to'));
     s.assignedName = s.assignedTo ? (names[s.assignedTo] || s.assignedTo) : '';
     s.assignedOn = get_(st, 'Assigned on') instanceof Date ? ist_(get_(st, 'Assigned on'), 'd MMM yyyy') : '';
+    s.assignedDay = get_(st, 'Assigned on') instanceof Date ? ist_(get_(st, 'Assigned on'), 'yyyy-MM-dd') : '';   // v9.24: for the coordinator dashboard's dates
     s.supportTo = email_(get_(st, 'Supporting volunteer'));                 // v9.19: supporting volunteer (pair)
     s.supportName = s.supportTo ? (names[s.supportTo] || s.supportTo) : '';
     s.notWilling = /^y/i.test(String(clean_(get_(st, 'Not willing'))));
@@ -1363,7 +1364,7 @@ function volunteerList_(person) {
   try {
     read_(userTab_('TAB_SIGNUPS')).rows.forEach(function (r) {
       var k = email_(get_(r, 'Email') || get_(r, 'Email address'));
-      if (k && !signup[k]) signup[k] = r;
+      if (k) signup[k] = r;   // v9.24: the newest answer counts (someone who filled the form twice)
     });
   } catch (e) { /* sign-up tab not readable right now: show the list without those details */ }
   return rows.filter(function (r) {
@@ -1381,6 +1382,7 @@ function volunteerList_(person) {
     var mp = mapping.vols[login] || {}, setOn = get_(r, 'Coordinator set on');
     return {
       cluster: mp.cluster || '',                                                         // v9.23: from the mapping tab
+      form: volForm_(su, r),                                                             // v9.24: the volunteer card
       needsOrient: !!String(setOn || '').trim() && !String(get_(r, 'Oriented on') || '').trim() && /^vol/i.test(String(clean_(get_(r, 'Role')))),
       orientedOn: get_(r, 'Oriented on') instanceof Date ? ist_(get_(r, 'Oriented on'), 'd MMM yyyy') : '',
       phase2: /phase 2/i.test(String(get_(r, 'Added by'))),
@@ -1407,6 +1409,34 @@ function volunteerList_(person) {
       schoolList: main ? list[login] || [] : []
     };
   }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+}
+// v9.24: the volunteer card: what the person filled in the Phase 2 form (age, not the birth date)
+function volForm_(su, r) {
+  var g = function (h) { return String(clean_(get_(su, h)) || '').trim(); };
+  var ts = get_(su, 'Timestamp'), dob = dayOf_(get_(su, 'Date of Birth')), age = '';
+  if (dob && !isNaN(dob.getTime())) {
+    var now = new Date(), a = now.getFullYear() - dob.getFullYear();
+    if (now.getMonth() < dob.getMonth() || (now.getMonth() === dob.getMonth() && now.getDate() < dob.getDate())) a--;
+    if (a > 0 && a < 120) age = a + ' years';
+  }
+  var day = function (v) { var d = dayOf_(v); return d && !isNaN(d.getTime()) ? ist_(d, 'd MMM yyyy') : String(clean_(v) || ''); };
+  var tk = get_(r, 'ToolKit agreed on'), rq = get_(r, 'Schools requested on'), ad = get_(r, 'Added on');
+  return {
+    filled: !!g('Email address') || !!g('Email'),
+    registeredOn: ts instanceof Date ? ist_(ts, 'd MMM yyyy, h:mm a') : g('Timestamp'),
+    gender: g('Gender'), age: age,
+    whatsapp: g('WhatsApp Number'), calling: /same/i.test(g('Calling Number')) ? g('WhatsApp Number') : g('Calling Number'),
+    languages: g('Select the Languages you can speak'),
+    innerEngineering: g('Have you completed Inner Engineering Program (Incl. Shambhavi Mahamudra Initiation)'),
+    duration: g('Please select your available duration for volunteering').replace(/\s*\(.*$/, ''),
+    dayDates: g('On which dates are you available to visit schools?'),
+    checkIn: get_(su, 'Check-in date') ? day(get_(su, 'Check-in date')) : '', checkOut: get_(su, 'Check-out date') ? day(get_(su, 'Check-out date')) : '',
+    commute: g('How are you planning to commute?'), residence: g('Current place of residence (Area/Taluk)'),
+    speaker: g('Do you have a small Bluetooth speaker for the MoM session?'),
+    addedOn: ad instanceof Date ? ist_(ad, 'd MMM yyyy') : String(clean_(ad) || ''), addedBy: String(clean_(get_(r, 'Added by')) || ''),
+    toolkitOn: tk instanceof Date ? ist_(tk, 'd MMM yyyy') : String(clean_(tk) || ''),
+    requestedOn: rq instanceof Date ? ist_(rq, 'd MMM yyyy') : String(clean_(rq) || '')
+  };
 }
 // v9.19: the dates a volunteer is available, from the Phase 2 form.
 // Day visit: "On which dates are you available to visit schools?" ("02 December, 03 December" or "22-December").
@@ -2170,6 +2200,12 @@ function alerts_(person) {
   out.noCoord = person.role === 'Admin' ? vl.filter(function (v) { return v.phase2 && !v.coordinator; }).map(function (v) { return { email: v.email, name: v.name, phone: v.phone }; }) : [];
   return out;
 }
+// v9.24: the numbers on the Corrections and Volunteers sub-tabs
+function subCounts_(person, a) {
+  var c = 0;
+  try { c = correctionsList_(person).pending.length; } catch (e) { }
+  return { corrections: c, newVols: (a && a.orient ? a.orient.length : 0) };
+}
 function alertTotal_(a) { return a.alerts.length + (a.requests ? a.requests.length : 0) + (a.orient ? a.orient.length : 0) + (a.noCoord ? a.noCoord.length : 0); }
 // ===== END 65.1 =====
 
@@ -2389,6 +2425,72 @@ function dashboard_(f) {
   };
 }
 // ===== END 80.1 =====
+
+// ===== START 80.2 Coordinator dashboard (v9.24) =====
+// For a coordinator: their volunteers. For an admin: everyone, or one coordinator's volunteers (f.coord).
+// f.from / f.to (yyyy-mm-dd, both optional) filter BOTH allocations (School Status "Assigned on") and visits, calls, A4 forms.
+// "Allocated" counts schools the volunteer still holds (a school taken back is no longer theirs).
+function coordDash_(person, f) {
+  need_(person, 'Coordinator');
+  f = f || {};
+  var from = /^\d{4}-\d{2}-\d{2}$/.test(f.from || '') ? f.from : '', to = /^\d{4}-\d{2}-\d{2}$/.test(f.to || '') ? f.to : '';
+  var inRange = function (d) { return !!d && (!from || d >= from) && (!to || d <= to); };
+  var dayIso = function (v) { var d = v instanceof Date ? v : dayOf_(v); return d && !isNaN(d.getTime()) ? ist_(d, 'yyyy-MM-dd') : ''; };
+  var vt = read_(tab_('Vol tab')).rows;
+  var coords = vt.filter(function (r) { return /^coord/i.test(String(clean_(get_(r, 'Role')))) && /^active$/i.test(String(clean_(get_(r, 'Status')))); })
+    .map(function (r) { return { email: email_(get_(r, 'Login email')), name: clean_(get_(r, 'Name')) || email_(get_(r, 'Login email')) }; });
+  var who = person;
+  if (person.role === 'Admin' && f.coord) {
+    var c = coords.filter(function (x) { return x.email === email_(f.coord); })[0];
+    who = { role: 'Coordinator', email: email_(f.coord), name: c ? c.name : '' };
+  }
+  var vols = volunteerList_(who).filter(function (v) { return /^active$/i.test(v.status) && /^vol/i.test(v.role); });
+  var mine = {}; vols.forEach(function (v) { mine[v.email] = true; });
+  var held = {}, allocated = {};
+  allSchools_().forEach(function (s) {
+    if (!s.assignedTo || !mine[s.assignedTo]) return;
+    held[s.assignedTo] = (held[s.assignedTo] || 0) + 1;
+    if (!from && !to || inRange(s.assignedDay)) allocated[s.assignedTo] = (allocated[s.assignedTo] || 0) + 1;
+  });
+  var visits = {}, vSchools = {}, last = {}, calls = {}, a4 = {}, allVisited = {};
+  var vs = tab_('Visits');
+  if (vs) read_(vs).rows.forEach(function (r) {
+    if (/^y/i.test(String(clean_(get_(r, 'Deleted'))))) return;
+    var e = email_(get_(r, 'Volunteer')), d = dayIso(get_(r, 'Visit date'));
+    if (!mine[e]) return;
+    if (d > (last[e] || '')) last[e] = d;
+    if (!inRange(d) && (from || to)) return;
+    visits[e] = (visits[e] || 0) + 1;
+    (vSchools[e] = vSchools[e] || {})[String(get_(r, 'School ID'))] = true;
+    allVisited[String(get_(r, 'School ID'))] = true;
+  });
+  var cs = tab_('Calls');
+  if (cs) read_(cs).rows.forEach(function (r) {
+    var e = email_(get_(r, 'Volunteer')), d = dayIso(get_(r, 'Call date'));
+    if (mine[e] && (inRange(d) || (!from && !to))) calls[e] = (calls[e] || 0) + 1;
+  });
+  var as = tab_('A4 uploads');
+  if (as) read_(as).rows.forEach(function (r) {
+    var e = email_(get_(r, 'Volunteer')), d = dayIso(get_(r, 'Visit date')) || dayIso(get_(r, 'Uploaded on'));
+    if (mine[e] && (inRange(d) || (!from && !to))) a4[e] = (a4[e] || 0) + 1;
+  });
+  var rows = vols.map(function (v) {
+    return { email: v.email, name: v.name, phone: v.phone, cluster: v.cluster, centre: v.centre, coordinatorName: v.coordinatorName,
+             held: held[v.email] || 0, allocated: allocated[v.email] || 0, visits: visits[v.email] || 0,
+             schoolsVisited: Object.keys(vSchools[v.email] || {}).length, calls: calls[v.email] || 0, a4: a4[v.email] || 0,
+             lastVisit: last[v.email] || '', requestedOn: v.form ? v.form.requestedOn : '' };
+  });
+  var sum = function (k) { return rows.reduce(function (t, x) { return t + x[k]; }, 0); };
+  return {
+    from: from, to: to, coord: who === person ? '' : who.email, coords: person.role === 'Admin' ? coords : [],
+    total: { volunteers: rows.length, withSchools: rows.filter(function (x) { return x.held; }).length,
+             allocated: sum('allocated'), schoolsVisited: Object.keys(allVisited).length,
+             volsVisited: rows.filter(function (x) { return x.visits; }).length, visits: sum('visits'), a4: sum('a4'), calls: sum('calls'),
+             notVisited: rows.filter(function (x) { return x.held && !x.visits; }).length },
+    rows: rows
+  };
+}
+// ===== END 80.2 =====
 
 
 /* =====================================================================
@@ -2805,15 +2907,16 @@ function handle_(req) {
 
     switch (action) {
       case 'me':
-        var st = settings_(), mine = schoolsOf_(person.email);
+        var me_a = null, st = settings_(), mine = schoolsOf_(person.email);
         return { ok: true, person: person, toolkit: toolkitOf_(person, mine.length), session: makeSession_(person.email), today: ist_(new Date(), 'yyyy-MM-dd'), clientId: prop_(PROP.OAUTH_CLIENT_ID), version: APP_VERSION,
                  schools: mine,
                  settings: { mapVolunteers: st.MAP_VOLUNTEERS, mapCoordinators: st.MAP_COORDINATORS,
                              visitFormVolunteers: st.VISIT_FORM_VOLUNTEERS, visitFormCoordinators: st.VISIT_FORM_COORDINATORS,
                              schoolsGuide: st.SCHOOLS_PER_VOLUNTEER_GUIDE, visitDueDays: num_(st.VISIT_DUE_DAYS) || 120,
                              callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72 },
-                 alertCount: person.role === 'Volunteer' ? 0 : alertTotal_(alerts_(person)) };
-      case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: alertTotal_(ac), notWilling: ac.notWilling.length };
+                 alertCount: person.role === 'Volunteer' ? 0 : alertTotal_(me_a = alerts_(person)),
+                 counts: person.role === 'Volunteer' ? null : subCounts_(person, me_a) };
+      case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: alertTotal_(ac), notWilling: ac.notWilling.length, counts: subCounts_(person, ac) };
       case 'toolkitAgree':  return toolkitAgree_(person);           // v9.22
       case 'requestSchools': return requestSchools_(person);        // v9.22
       case 'requestDone':   return requestDone_(person, req);       // v9.22
@@ -2848,6 +2951,7 @@ function handle_(req) {
       case 'alertDone':     return alertDone_(person, req);
       case 'setNotWilling': return setNotWilling_(person, req);
       case 'saveMedia':     return saveMedia_(person, req);
+      case 'coordDash':     return Object.assign({ ok: true }, coordDash_(person, req.filters));   // v9.24
       case 'dashboard':     need_(person, 'Admin'); return { ok: true, dashboard: dashboard_(req.filters), overview: overview_(), switches: switches_() };
       case 'setSwitch':     return setSwitch_(person, req);
       case 'map':
