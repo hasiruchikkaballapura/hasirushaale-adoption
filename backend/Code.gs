@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-06 v9.24';
+var APP_VERSION = '2026-12-06 v9.24.1';
 // ===== END 0.0 =====
 
 
@@ -808,7 +808,7 @@ function schoolPage_(person, id) {
   s.corrFields = CORR_FIELDS.map(function (f) { return { key: f[0], label: f[2], prop: f[1] }; });
   if (s.assignedTo) {
     var who = null;
-    read_(tab_('Vol tab')).rows.forEach(function (r) { if (!who && email_(get_(r, 'Login email')) === s.assignedTo) who = r; });
+    who = mainRowOf_(read_(tab_('Vol tab')).rows, s.assignedTo);   // v9.24.1: the current row, not an old one
     s.assignedName = who ? (clean_(get_(who, 'Name')) || s.assignedTo) : s.assignedTo;
   }
   return s;
@@ -1017,7 +1017,7 @@ function assignSchools_(person, req) {
   var to = email_(req.to);
   if (!to) throw new Error('Choose the person.');
   var volRow = null;
-  read_(tab_('Vol tab')).rows.forEach(function (r) { if (!volRow && email_(get_(r, 'Login email')) === to) volRow = r; });
+  volRow = mainRowOf_(read_(tab_('Vol tab')).rows, to);   // v9.24.1: the current (Active) row; an old row of a returning volunteer has the old coordinator
   if (!volRow) throw new Error(to + ' is not in the Vol tab.');
   if (person.role === 'Coordinator' && to !== person.email && !isMyVolunteer_(volRow, person)) throw new Error('You can give schools only to your own volunteers.');
   var ids = (req.schoolIds || []).map(String);
@@ -1656,7 +1656,7 @@ function addRemark_(person, req) {
   need_(person, 'Coordinator');
   var vol = email_(req.volunteer);
   var row = null;
-  read_(tab_('Vol tab')).rows.forEach(function (r) { if (!row && email_(get_(r, 'Login email')) === vol) row = r; });
+  row = mainRowOf_(read_(tab_('Vol tab')).rows, vol);   // v9.24.1: the current row
   if (!row) throw new Error('Person not found.');
   if (person.role === 'Coordinator' && !isMyVolunteer_(row, person)) throw new Error('You can write remarks only about your own volunteers.');
   var text = String(req.remark || '').trim();
