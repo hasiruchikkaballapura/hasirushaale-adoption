@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-06 v9.24.1';
+var APP_VERSION = '2026-12-07 v9.25';
 // ===== END 0.0 =====
 
 
@@ -789,7 +789,8 @@ function schoolPage_(person, id) {
   var a4rows = !a4 ? [] : read_(a4).rows.filter(function (r) { return String(get_(r, 'School ID')) === String(id); }).reverse().slice(0, 10);
   s.a4 = a4rows.map(function (r) {
     var u = { visitDate: d(get_(r, 'Visit date')), files: num_(get_(r, 'Files')) || 0, by: email_(get_(r, 'Volunteer')),
-              entered: /^y/i.test(String(clean_(get_(r, 'Office entered')))), id: clean_(get_(r, 'Upload ID')) };
+              entered: /^y/i.test(String(clean_(get_(r, 'Office entered')))), id: clean_(get_(r, 'Upload ID')),
+              markedDone: /^marked done/i.test(String(clean_(get_(r, 'Visit ID')))) };   // v9.25
     // the office (admin) also gets the file links, to enter the form
     if (person.role === 'Admin') u.links = String(get_(r, 'File links') || '').split(/\n/).filter(String);
     return u;
@@ -1757,6 +1758,7 @@ function myA4Uploads_(person) {
 function a4List_() {
   var sh = tab_('A4 uploads');
   if (!sh) return [];
+  var vis = visitsBySchool_();   // v9.25: is a visit form already filled for this school?
   return read_(sh).rows.map(function (r) {
     var d = get_(r, 'Visit date'), u = get_(r, 'Uploaded on');
     return {
@@ -1768,9 +1770,41 @@ function a4List_() {
       uploadedOn: u instanceof Date ? ist_(u, 'd MMM yyyy, HH:mm') : String(u),
       by: email_(get_(r, 'Volunteer')), files: num_(get_(r, 'Files')) || 0,
       links: String(get_(r, 'File links') || '').split(/\n/).filter(String), note: clean_(get_(r, 'Note')),
-      entered: /^y/i.test(String(clean_(get_(r, 'Office entered'))))
+      entered: /^y/i.test(String(clean_(get_(r, 'Office entered')))),
+      markedDone: /^marked done/i.test(String(clean_(get_(r, 'Visit ID')))),                 // v9.25: done without entering
+      enteredOn: get_(r, 'Office entered on') instanceof Date ? ist_(get_(r, 'Office entered on'), 'd MMM yyyy') : '',
+      visits: vis[String(num_(get_(r, 'School ID')))] || []
     };
-  }).reverse().slice(0, 200);
+  }).map(function (u) { u.sameDay = u.visits.some(function (v) { return v.day === u.visitDay; }); return u; }).reverse().slice(0, 300);
+}
+// v9.25: visits per school (not deleted): what the office checks before entering an A4 form
+function visitsBySchool_() {
+  var out = {}, vs = tab_('Visits');
+  if (!vs) return out;
+  read_(vs).rows.forEach(function (r) {
+    if (/^y/i.test(String(clean_(get_(r, 'Deleted'))))) return;
+    var d = get_(r, 'Visit date'), dd = d instanceof Date ? d : dayOf_(d);
+    var k = String(num_(get_(r, 'School ID')));
+    (out[k] = out[k] || []).push({ id: clean_(get_(r, 'Visit ID')), day: dd && !isNaN(dd.getTime()) ? ist_(dd, 'yyyy-MM-dd') : '',
+      date: dd && !isNaN(dd.getTime()) ? ist_(dd, 'd MMM yyyy') : String(d), by: email_(get_(r, 'Volunteer')), source: clean_(get_(r, 'Source')) });
+  });
+  return out;
+}
+// v9.25: the office marks an A4 form done (the visit was already filled, or it was entered). Undo puts it back.
+function a4Done_(person, req) {
+  need_(person, 'Admin');
+  var sh = tab_('A4 uploads'), data = read_(sh), row = null;
+  data.rows.forEach(function (r) { if (String(clean_(get_(r, 'Upload ID'))) === String(req.id)) row = r; });
+  if (!row) throw new Error('A4 upload not found.');
+  if (req.undo) {
+    if (!/^marked done/i.test(String(clean_(get_(row, 'Visit ID'))))) throw new Error('Only a form marked done (not one entered as a visit) can be put back.');
+    putRow_(sh, data, row._row, { 'Office entered': '', 'Office entered by': '', 'Office entered on': '', 'Visit ID': '' });
+  } else {
+    if (/^y/i.test(String(clean_(get_(row, 'Office entered'))))) return { done: true, already: true };
+    putRow_(sh, data, row._row, { 'Office entered': 'Yes', 'Office entered by': person.email, 'Office entered on': now_(), 'Visit ID': 'Marked done' + (req.note ? ': ' + String(req.note).slice(0, 200) : '') });
+  }
+  touch_(); log_(person.email, req.undo ? 'A4 form put back' : 'A4 form marked done', String(req.id));
+  return { done: !req.undo };
 }
 // ===== END 56.3 =====
 
@@ -2386,7 +2420,9 @@ function dashboard_(f) {
   var all = allSchools_();
   var level = f.hobli ? 'gp' : f.taluk ? 'hobli' : 'taluk';
   var pick = all.filter(function (s) { return (!f.taluk || s.taluk === f.taluk) && (!f.hobli || s.hobli === f.hobli); });
-  var blank = function () { return { schools: 0, adopted: 0, visited: 0, given: 0, planted: 0, alive: 0, seedsGiven: 0, seedsGrew: 0, seedsSown: 0, notWilling: 0 }; };
+  var blank = function () { return { schools: 0, adopted: 0, visited: 0, given: 0, planted: 0, alive: 0, seedsGiven: 0, seedsGrew: 0, seedsSown: 0, notWilling: 0, mom: 0 }; };
+  var momS = {}, vsh = tab_('Visits');   // v9.25: Miracle of Mind lives touched, all visits of the school
+  if (vsh) read_(vsh).rows.forEach(function (r) { if (!/^y/i.test(String(clean_(get_(r, 'Deleted'))))) { var k = num_(get_(r, 'School ID')); momS[k] = (momS[k] || 0) + momLives_(r); } });
   var total = blank(), rows = {};
   pick.forEach(function (s) {
     var r = rows[s[level] || '-'] = rows[s[level] || '-'] || blank();
@@ -2395,6 +2431,7 @@ function dashboard_(f) {
       if (s.assignedTo) t.adopted++;
       if (s.notWilling) t.notWilling++;
       if (s.lastVisit) t.visited++;
+      t.mom += momS[s.id] || 0;
       var L = s.latest;
       if (L && L.saplingsTicked && (L.planted !== null || L.alive !== null)) {
         var prov = s.pending && s.pending.saplings ? num_(s.pending.saplings.value) : null;
@@ -2452,7 +2489,7 @@ function coordDash_(person, f) {
     held[s.assignedTo] = (held[s.assignedTo] || 0) + 1;
     if (!from && !to || inRange(s.assignedDay)) allocated[s.assignedTo] = (allocated[s.assignedTo] || 0) + 1;
   });
-  var visits = {}, vSchools = {}, last = {}, calls = {}, a4 = {}, allVisited = {};
+  var visits = {}, vSchools = {}, last = {}, calls = {}, a4 = {}, allVisited = {}, mom = {};
   var vs = tab_('Visits');
   if (vs) read_(vs).rows.forEach(function (r) {
     if (/^y/i.test(String(clean_(get_(r, 'Deleted'))))) return;
@@ -2461,6 +2498,7 @@ function coordDash_(person, f) {
     if (d > (last[e] || '')) last[e] = d;
     if (!inRange(d) && (from || to)) return;
     visits[e] = (visits[e] || 0) + 1;
+    mom[e] = (mom[e] || 0) + momLives_(r);   // v9.25: Miracle of Mind lives touched
     (vSchools[e] = vSchools[e] || {})[String(get_(r, 'School ID'))] = true;
     allVisited[String(get_(r, 'School ID'))] = true;
   });
@@ -2478,19 +2516,101 @@ function coordDash_(person, f) {
     return { email: v.email, name: v.name, phone: v.phone, cluster: v.cluster, centre: v.centre, coordinatorName: v.coordinatorName,
              held: held[v.email] || 0, allocated: allocated[v.email] || 0, visits: visits[v.email] || 0,
              schoolsVisited: Object.keys(vSchools[v.email] || {}).length, calls: calls[v.email] || 0, a4: a4[v.email] || 0,
-             lastVisit: last[v.email] || '', requestedOn: v.form ? v.form.requestedOn : '' };
+             lastVisit: last[v.email] || '', requestedOn: v.form ? v.form.requestedOn : '', mom: mom[v.email] || 0 };
   });
   var sum = function (k) { return rows.reduce(function (t, x) { return t + x[k]; }, 0); };
   return {
     from: from, to: to, coord: who === person ? '' : who.email, coords: person.role === 'Admin' ? coords : [],
     total: { volunteers: rows.length, withSchools: rows.filter(function (x) { return x.held; }).length,
              allocated: sum('allocated'), schoolsVisited: Object.keys(allVisited).length,
-             volsVisited: rows.filter(function (x) { return x.visits; }).length, visits: sum('visits'), a4: sum('a4'), calls: sum('calls'),
+             volsVisited: rows.filter(function (x) { return x.visits; }).length, visits: sum('visits'), a4: sum('a4'), calls: sum('calls'), mom: sum('mom'),
              notVisited: rows.filter(function (x) { return x.held && !x.visits; }).length },
     rows: rows
   };
 }
 // ===== END 80.2 =====
+
+// ===== START 80.3 Dashboard lists behind the tiles (v9.25) =====
+// f.kind: given | visited | visits | a4 | calls.  f.scope: 'coord' (a coordinator's volunteers; admins may pass f.coord)
+// or 'main' (admin: every school, optionally one taluk / hobli). f.from / f.to as in the coordinator dashboard.
+function momLives_(r) {
+  var n = function (h) { var x = num_(get_(r, h)); return x === null ? 0 : x; };
+  return n('Miracle of Mind students') + n('Miracle of Mind teachers') + n('Miracle of Mind others');
+}
+function dashList_(person, f) {
+  need_(person, 'Coordinator');
+  f = f || {};
+  var main = f.scope === 'main';
+  if (main) need_(person, 'Admin');
+  var from = /^\d{4}-\d{2}-\d{2}$/.test(f.from || '') ? f.from : '', to = /^\d{4}-\d{2}-\d{2}$/.test(f.to || '') ? f.to : '';
+  var ranged = !!(from || to), inRange = function (d) { return !ranged || (!!d && (!from || d >= from) && (!to || d <= to)); };
+  var dayIso = function (v) { var d = v instanceof Date ? v : dayOf_(v); return d && !isNaN(d.getTime()) ? ist_(d, 'yyyy-MM-dd') : ''; };
+  var vt = read_(tab_('Vol tab')).rows, names = {};
+  vt.forEach(function (r) { var e = email_(get_(r, 'Login email')); if (e && isMainRow_(vt, r)) names[e] = clean_(get_(r, 'Name')) || e; });
+  var nm = function (e) { return names[e] || e || '-'; };
+  var schools = {}, mine = null;
+  if (main) {
+    allSchools_().forEach(function (s) { if ((!f.taluk || s.taluk === f.taluk) && (!f.hobli || s.hobli === f.hobli)) schools[s.id] = s; });
+  } else {
+    var who = person;
+    if (person.role === 'Admin' && f.coord) who = { role: 'Coordinator', email: email_(f.coord), name: '' };
+    if (person.role === 'Admin' && !f.coord) who = person;
+    mine = {};
+    volunteerList_(who).forEach(function (v) { if (/^active$/i.test(v.status) && /^vol/i.test(v.role)) mine[v.email] = true; });
+    allSchools_().forEach(function (s) { if (s.assignedTo && mine[s.assignedTo]) schools[s.id] = s; });
+  }
+  var byS = function (id) { return schools[num_(id)] || null; };
+  var okRow = function (vol, sid) { return main ? !!byS(sid) : !!mine[vol]; };
+  var sInfo = function (sid) { var s = byS(sid) || (function () { try { return schoolById_(sid); } catch (e) { return null; } })() || {};
+    return { id: num_(sid), school: s.name || ('School ' + sid), udise: s.udise || '', place: [s.village, s.taluk].filter(String).join(' · '), heldBy: nm(s.assignedTo) }; };
+  var kind = f.kind, rows = [];
+  if (kind === 'given') {
+    Object.keys(schools).forEach(function (id) {
+      var s = schools[id];
+      if (!s.assignedTo || (ranged && !inRange(s.assignedDay))) return;
+      rows.push(Object.assign(sInfo(id), { vol: nm(s.assignedTo), givenOn: s.assignedDay || '', lastVisit: s.lastVisit || '' }));
+    });
+    rows.sort(function (a, b) { return (b.givenOn || '').localeCompare(a.givenOn || ''); });
+  } else if (kind === 'visited' || kind === 'visits') {
+    var vs = tab_('Visits'), per = {};
+    if (vs) read_(vs).rows.forEach(function (r) {
+      if (/^y/i.test(String(clean_(get_(r, 'Deleted'))))) return;
+      var vol = email_(get_(r, 'Volunteer')), sid = get_(r, 'School ID'), d = dayIso(get_(r, 'Visit date'));
+      if (!okRow(vol, sid) || !inRange(d)) return;
+      var x = Object.assign(sInfo(sid), { visitId: clean_(get_(r, 'Visit ID')), day: d, vol: nm(vol), how: clean_(get_(r, 'How did the visit go')),
+        source: clean_(get_(r, 'Source')), planted: num_(get_(r, 'Planted')), alive: num_(get_(r, 'Alive now')), mom: momLives_(r) });
+      if (kind === 'visits') rows.push(x);
+      else {
+        var p = per[x.id];
+        if (!p) per[x.id] = p = Object.assign({}, x, { visits: 0, mom: 0 });
+        p.visits++; p.mom += x.mom;
+        if (x.day >= p.day) { p.day = x.day; p.visitId = x.visitId; p.vol = x.vol; p.how = x.how; p.planted = x.planted; p.alive = x.alive; }
+      }
+    });
+    if (kind === 'visited') rows = Object.keys(per).map(function (k) { return per[k]; });
+    rows.sort(function (a, b) { return (b.day || '').localeCompare(a.day || ''); });
+  } else if (kind === 'a4') {
+    var as = tab_('A4 uploads');
+    if (as) read_(as).rows.forEach(function (r) {
+      var vol = email_(get_(r, 'Volunteer')), sid = get_(r, 'School ID'), d = dayIso(get_(r, 'Visit date')) || dayIso(get_(r, 'Uploaded on'));
+      if (!okRow(vol, sid) || !inRange(d)) return;
+      rows.push(Object.assign(sInfo(sid), { day: d, vol: nm(vol), files: String(get_(r, 'File links') || '').split(/\n/).filter(String),
+        done: /^y/i.test(String(clean_(get_(r, 'Office entered')))) }));
+    });
+    rows.sort(function (a, b) { return (b.day || '').localeCompare(a.day || ''); });
+  } else if (kind === 'calls') {
+    var cs = tab_('Calls');
+    if (cs) read_(cs).rows.forEach(function (r) {
+      var vol = email_(get_(r, 'Volunteer')), sid = get_(r, 'School ID'), d = dayIso(get_(r, 'Call date'));
+      if (!okRow(vol, sid) || !inRange(d)) return;
+      rows.push(Object.assign(sInfo(sid), { day: d, vol: nm(vol), who: clean_(get_(r, 'Who did you speak to')), how: clean_(get_(r, 'How did the call go')),
+        notes: String(clean_(get_(r, 'Notes')) || '').slice(0, 300) }));
+    });
+    rows.sort(function (a, b) { return (b.day || '').localeCompare(a.day || ''); });
+  } else throw new Error('Unknown list.');
+  return { kind: kind, rows: rows.slice(0, 500), total: rows.length };
+}
+// ===== END 80.3 =====
 
 
 /* =====================================================================
@@ -2951,6 +3071,8 @@ function handle_(req) {
       case 'alertDone':     return alertDone_(person, req);
       case 'setNotWilling': return setNotWilling_(person, req);
       case 'saveMedia':     return saveMedia_(person, req);
+      case 'dashList':      return Object.assign({ ok: true }, dashList_(person, req.filters));   // v9.25
+      case 'a4Done':        return Object.assign({ ok: true }, a4Done_(person, req));             // v9.25
       case 'coordDash':     return Object.assign({ ok: true }, coordDash_(person, req.filters));   // v9.24
       case 'dashboard':     need_(person, 'Admin'); return { ok: true, dashboard: dashboard_(req.filters), overview: overview_(), switches: switches_() };
       case 'setSwitch':     return setSwitch_(person, req);

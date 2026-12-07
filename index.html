@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-06 v9.24.1">
+<meta name="app-version" content="2026-12-07 v9.25">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -126,6 +126,7 @@ h4 { font-size: 15px; margin: 14px 0 6px; }
 .card.first { border: 2px solid var(--accent); background: var(--accent-soft); }
 .card.bad, .box.bad { border: 2px solid var(--bad); }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.tile.click { cursor: pointer; } .tile.click:hover { border-color: var(--accent); } .tile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }   /* v9.25 */
 .tile .n { font-size: 26px; font-weight: 700; line-height: 1.1; }
 .tile .l { font-size: 13px; color: var(--muted); }
 .tile .s { font-size: 13px; color: var(--ink); margin-top: 2px; }
@@ -793,9 +794,9 @@ function formBox(s) {
   if (s.a4 && s.a4.length) {
     h += '<p class="small" style="margin:14px 0 4px"><b>Uploaded for this school</b></p>' + s.a4.map(function (u) {
       return '<div class="list-row">' + esc(u.visitDate) + ' · ' + u.files + ' file' + (u.files === 1 ? '' : 's') + ' · ' + esc(u.by) + ' ' +
-        (u.entered ? chip('Entered by the office', 'good') : chip('Waiting for the office')) +
+        (u.entered ? chip(u.markedDone ? 'Done (kept as backup)' : 'Entered by the office', 'good') : chip('Waiting for the office')) +
         (u.links && u.links.length ? ' ' + u.links.map(function (l, i) { return '<a class="link small" href="' + esc(l) + '" target="_blank" rel="noopener">File ' + (i + 1) + '</a>'; }).join(' ') : '') +
-        (APP.me.role === 'Admin' && !u.entered && u.id ? ' <button class="btn sm" type="button" data-entera4="' + esc(u.id) + '">Enter this form</button>' : '') + '</div>';
+        (APP.me.role === 'Admin' && !u.entered && u.id ? ' <button class="btn sm" type="button" data-entera4="' + esc(u.id) + '">Enter this form</button> <button class="btn sm" type="button" data-a4done="' + esc(u.id) + '">Mark done</button>' : '') + '</div>';
     }).join('');
   }
   return h;
@@ -848,6 +849,25 @@ function wireForm() {
       var u = s.a4.filter(function (x) { return x.id === b.dataset.entera4; })[0];
       APP.office = { a4Id: u.id, schoolId: s.id, volunteer: u.by, visitDay: '', visitDate: u.visitDate, links: u.links || [] };
       openVisitForm(null);
+    });
+  });
+  wireA4Done(document.getElementById('formbox'), function (id) {   // v9.25
+    (s.a4 || []).forEach(function (u) { if (u.id === id) { u.entered = true; u.markedDone = true; } });
+    redraw(['formbox']);
+  });
+}
+// v9.25: "Mark done" on an A4 form (tap twice): it leaves the office's list and stays as a backup.
+function wireA4Done(root, after) {
+  if (!root) return;
+  Array.prototype.forEach.call(root.querySelectorAll('[data-a4done]'), function (b) {
+    b.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: mark done'; b.classList.add('primary'); return; }
+      b.disabled = true; b.textContent = 'Saving…';
+      apiCall('a4Done', { id: b.dataset.a4done }).then(function (r) {
+        if (!r.ok) { b.disabled = false; b.dataset.sure = ''; b.textContent = 'Mark done'; toast(r.error); return; }
+        toast('Marked done. Kept as a backup.'); after(b.dataset.a4done);
+      });
     });
   });
 }
@@ -1284,6 +1304,12 @@ function wireVisitBox() {
   var s = APP.school;
   // the office came here to enter an A4 form: open the form at once
   if (APP.office && String(APP.office.schoolId) === String(s.id) && s.canVisit) openVisitForm(null);
+  // v9.25: came from a dashboard list or the A4 list to read a saved visit: open its form at once
+  if (APP.autoView && String(APP.autoView.school) === String(s.id)) {
+    var want = APP.autoView.visit; APP.autoView = null;
+    var v = (s.visitsList || []).filter(function (x) { return x.id === want; })[0] || (s.visitsList || [])[0];
+    if (v && v.form && Object.keys(v.form).length) setTimeout(function () { viewVisitForm(v); var b = document.getElementById('vviewbox'); if (b) b.scrollIntoView({ block: 'start' }); }, 0);
+  }
 }
 // v9.19: a pair goes to the school together. If the partner saved a visit form for this school in the
 // last 30 days, say so before a second form is filled: open theirs to check or change it, or fill a new one anyway.
@@ -1408,7 +1434,8 @@ function visitChanged() {
   if (APP.editVisit) return;                                 // edits are not kept as drafts
   clearTimeout(APP.draftTimer);
   APP.draftTimer = setTimeout(function () {
-    if (!document.getElementById('vform')) return;
+    var vf = document.getElementById('vform');
+    if (!vf || vf.classList.contains('ro')) return;   // v9.25: a form opened only to read never overwrites the draft
     try { localStorage.setItem(draftKey(APP.school.id), JSON.stringify(readVisitForm())); } catch (e) { }
     var d = document.getElementById('vf-discard'); if (d) d.hidden = false;
   }, 400);
@@ -1483,12 +1510,18 @@ function wireHistory() {
 // v9.9: anyone who can see the visit list (volunteer, coordinator, office) can read a saved visit
 // in the same form the volunteer filled. Nothing can be changed here and nothing is saved.
 function viewVisitForm(v) {
-  var s = APP.school, open = document.getElementById('vform');
-  if (open && !open.classList.contains('ro')) { toast('Close the open visit form first.'); return; }
+  var s = APP.school, open = document.getElementById('vform'), kept = false;
+  if (open && !open.classList.contains('ro')) {
+    if (APP.editVisit) { toast('Save or close the visit you are changing first.'); return; }
+    // v9.25: a new visit (or an A4 being entered) is open: keep its answers on this phone, close it and show the saved form at once
+    try { localStorage.setItem(draftKey(s.id), JSON.stringify(readVisitForm())); } catch (e) { }
+    var keepO = APP.office; APP.office = null; redraw(['visitbox'], true); APP.office = keepO; kept = true;
+  }
   var old = document.getElementById('vviewbox'); if (old) old.remove();
   var box = document.createElement('div'); box.id = 'vviewbox'; box.className = 'box';
   box.innerHTML = '<div class="msg" style="margin-bottom:8px"><b>📄 Visit of ' + esc(v.date) + '</b> · ' + esc(v.volunteer) +
-    (v.enteredBy && v.enteredBy !== v.volunteer ? ' · entered by ' + esc(v.enteredBy) : '') + '<br><span class="small">Read only. This is what was filled in the form.</span></div>' +
+    (v.enteredBy && v.enteredBy !== v.volunteer ? ' · entered by ' + esc(v.enteredBy) : '') + '<br><span class="small">Read only. This is what was filled in the form.</span>' +
+    (kept ? '<br><span class="small">Your own answers are kept: close this, then tap "' + (APP.me.role === 'Admin' ? 'Enter a visit (office)' : '+ Record your visit') + '" to carry on.</span>' : '') + '</div>' +
     visitFormHtml(s) + (v.photos ? '<p class="small">' + v.photos + ' photo' + (v.photos === 1 ? '' : 's') + ' saved with this visit.</p>' : '');
   var hist = document.getElementById('vhist');
   hist.parentNode.insertBefore(box, hist);
@@ -1625,7 +1658,7 @@ function drawVolunteers() {
   }
   if (isAdmin) countPicked();
   wireOpenLinks(document.getElementById('vlist'));
-  wirePersonPanel();
+  wirePersonPanel('#vlist', drawVolunteers);
   restoreScroll();
 }
 // v9.19: available dates (Phase 2 form, or changed by a coordinator)
@@ -1656,7 +1689,8 @@ function datesPanel(v) {
   h += '<div id="dedit"></div><button class="btn sm" type="button" id="dopen" data-for="' + esc(v.email) + '" style="margin-top:6px">Change dates</button>';
   return h;
 }
-function wireDates() {
+function wireDates(redrawFn) {
+  redrawFn = redrawFn || drawVolunteers;
   var o = document.getElementById('dopen');
   if (!o) return;
   o.addEventListener('click', function () {
@@ -1682,7 +1716,7 @@ function wireDates() {
         if (!r.ok) { document.getElementById('dmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
         if (r.reset) { v.dates = (v.formDates || []).slice(); v.datesChanged = null; }
         else { v.dates = r.dates; v.datesChanged = { by: APP.me.email, on: r.on }; }
-        toast('Dates saved.'); drawVolunteers();
+        toast('Dates saved.'); redrawFn();
       });
     };
     document.getElementById('dsave').addEventListener('click', function () {
@@ -1771,11 +1805,11 @@ function wireOriented(root, after) {   // v9.23
     });
   });
 }
-function wirePersonPanel() {
-  wireOriented('#vlist', function () { drawVolunteers(); });
-  wireTakeBack('#vlist', drawVolunteers);
-  wireReassign('#vlist', drawVolunteers);
-  wireDates();
+function wirePersonPanel(root, redrawFn) {   // v9.25: also used in the admin's Coordinators screen
+  root = root || '#vlist'; redrawFn = redrawFn || drawVolunteers;
+  wireOriented(root, function () { redrawFn(); });
+  if (root === '#vlist') { wireTakeBack(root, redrawFn); wireReassign(root, redrawFn); }
+  wireDates(redrawFn);
   var rs = document.getElementById('rsave');
   if (rs) rs.addEventListener('click', function () {
     var text = document.getElementById('rt').value.trim();
@@ -1787,7 +1821,7 @@ function wirePersonPanel() {
       if (!r.ok) { document.getElementById('pmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
       var v = APP.vols.filter(function (x) { return x.email === rs.dataset.for; })[0];
       if (v) v.remarks.unshift({ kind: kind, remark: text, about: about ? niceDate(about) : '', by: APP.me.email, on: niceDate(todayIST()), recent: true });
-      toast('Remark saved.'); drawVolunteers();
+      toast('Remark saved.'); redrawFn();
     });
   });
   var ps = document.getElementById('psave');
@@ -1803,11 +1837,11 @@ function wirePersonPanel() {
     apiCall('savePeople', { emails: [v.email], set: set }).then(function (r) {
       ps.disabled = false; ps.textContent = 'Save changes';
       if (!r.ok) { document.getElementById('pmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
-      if (set.loginEmail) { v.email = set.loginEmail; APP.openVol = set.loginEmail; v.note = ''; }
+      if (set.loginEmail) { v.email = set.loginEmail; APP.openVol = set.loginEmail; if (APP.openCoordVol) APP.openCoordVol = set.loginEmail; v.note = ''; }
       if (set.role) v.role = set.role;
       if (set.status) v.status = set.status;
       if ('coordinator' in set) { var c = APP.vols.filter(function (x) { return x.email === set.coordinator; })[0]; v.coordinator = set.coordinator; v.coordinatorName = set.coordinator ? (c ? c.name : set.coordinator) : ''; }
-      toast('Saved.'); drawVolunteers();
+      toast('Saved.'); redrawFn();
     });
   });
 }
@@ -1829,31 +1863,32 @@ function loadDashboard() {
     if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
     var d = res.dashboard, t = d.total, o = res.overview;
     var pct = function (a, b) { return b ? Math.round(a * 100 / b) + '%' : '-'; };
-    var tile = function (n, l, s) { return '<div class="tile"><div class="n">' + n + '</div><div class="l">' + l + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
+    var tile = function (n, l, s, kind) { return '<div class="tile' + (kind ? ' click' : '') + '"' + (kind ? ' data-dl="' + kind + '" role="button" tabindex="0" title="Tap to see the list"' : '') + '><div class="n">' + n + '</div><div class="l">' + l + (kind ? ' ›' : '') + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
     var place = DASH.hobli ? DASH.taluk + ' · ' + DASH.hobli : DASH.taluk || 'All taluks';
     var h = '<div class="crumbs"><b>' + esc(place) + '</b>' + (DASH.taluk ? ' <button class="link" type="button" id="dup">↑ Up one level</button>' : '') + '</div>';
     h += '<div class="grid-tiles">' +
-      tile(fmtN(t.adopted), 'schools adopted', 'of ' + fmtN(t.schools)) +
-      tile(fmtN(t.visited), 'schools visited', pct(t.visited, t.adopted) + ' of adopted') +
+      tile(fmtN(t.adopted), 'schools adopted', 'of ' + fmtN(t.schools), 'given') +
+      tile(fmtN(t.visited), 'schools visited', pct(t.visited, t.adopted) + ' of adopted', 'visited') +
+      tile(fmtN(t.mom), 'Miracle of Mind lives touched', 'students, teachers and others', 'mom') +
       tile(fmtN(t.planted), 'saplings planted', 'of ' + fmtN(t.given) + ' given (' + pct(t.planted, t.given) + ')') +
       tile(fmtN(t.alive), 'saplings alive', 'of ' + fmtN(t.planted) + ' planted') +
       tile(pct(t.alive, t.planted), 'survival: alive ÷ planted') +
       tile(pct(t.alive, t.given), 'survival: alive ÷ given') +
       tile(fmtN(t.seedsGiven), 'seeds given', fmtN(t.seedsSown) + ' schools sowed them into packets') +
       tile(fmtN(t.notWilling), 'not willing to support') +
-      '</div>';
+      '</div><div id="mdrill"></div>';
     h += '<p class="small" style="margin-top:6px">Saplings and survival use each school\'s latest visit where saplings were ticked. A correction waiting for approval counts at once.</p>';
     h += '<div class="tbl-wrap" style="margin-top:12px"><table><thead><tr><th>' + { taluk: 'Taluk', hobli: 'Hobli', gp: 'Gram panchayat' }[d.level] + '</th>' +
-      '<th class="n">Schools</th><th class="n">Adopted</th><th class="n">Visited</th><th class="n">Given</th><th class="n">Planted</th><th class="n">Alive</th><th class="n">Alive ÷ planted</th><th class="n">Alive ÷ given</th><th class="n">Seeds given</th><th class="n">Sowed seeds</th></tr></thead><tbody>';
+      '<th class="n">Schools</th><th class="n">Adopted</th><th class="n">Visited</th><th class="n">Given</th><th class="n">Planted</th><th class="n">Alive</th><th class="n">Alive ÷ planted</th><th class="n">Alive ÷ given</th><th class="n">Seeds given</th><th class="n">Sowed seeds</th><th class="n">MoM lives touched</th></tr></thead><tbody>';
     d.rows.forEach(function (r) {
       h += '<tr' + (d.level !== 'gp' ? ' class="click" data-drill="' + esc(r.name) + '"' : '') + '><td>' + (d.level !== 'gp' ? '▸ ' : '') + esc(r.name) + '</td><td class="n">' + fmtN(r.schools) + '</td><td class="n">' + fmtN(r.adopted) + '</td><td class="n">' + fmtN(r.visited) +
-        '</td><td class="n">' + fmtN(r.given) + '</td><td class="n">' + fmtN(r.planted) + '</td><td class="n">' + fmtN(r.alive) + '</td><td class="n">' + pct(r.alive, r.planted) + '</td><td class="n">' + pct(r.alive, r.given) + '</td><td class="n">' + fmtN(r.seedsGiven) + '</td><td class="n">' + fmtN(r.seedsSown) + '</td></tr>';
+        '</td><td class="n">' + fmtN(r.given) + '</td><td class="n">' + fmtN(r.planted) + '</td><td class="n">' + fmtN(r.alive) + '</td><td class="n">' + pct(r.alive, r.planted) + '</td><td class="n">' + pct(r.alive, r.given) + '</td><td class="n">' + fmtN(r.seedsGiven) + '</td><td class="n">' + fmtN(r.seedsSown) + '</td><td class="n">' + fmtN(r.mom) + '</td></tr>';
     });
     h += '</tbody></table></div>';
     h += '<h3 style="margin-top:18px">People and work</h3><div class="grid-tiles">' +
       tile(fmtN(d.volunteersWithSchools), 'active people with schools') + tile(fmtN(o.volunteersActive), 'active volunteers') +
       tile(fmtN(o.coordinatorsActive), 'active coordinators') + tile(fmtN(o.adminsActive), 'active admins') +
-      tile(fmtN(d.a4Waiting), 'A4 forms waiting for the office') + tile(fmtN(d.correctionsWaiting), 'corrections waiting') +
+      tile(fmtN(d.a4Waiting), 'A4 forms waiting for the office', '', 'goto:admin/a4') + tile(fmtN(d.correctionsWaiting), 'corrections waiting', '', 'goto:admin/corrections') +
       tile(fmtN(o.groupsFree), 'groups with no volunteer yet', 'of ' + fmtN(o.groups)) + tile(fmtN(o.caution), 'not ready or merged') +
       tile(fmtN(o.inactive), 'inactive in the Vol tab') + tile(fmtN(o.emailChecks), 'emails to check') + '</div>';
     h += '<h3 style="margin-top:18px">Coordinators\' view</h3><div id="cdash"></div>';   // v9.24
@@ -1866,6 +1901,8 @@ function loadDashboard() {
       }).join('') + '<p class="small" style="margin-top:8px">The admin and the office can always enter visits.</p></div>';
     box.innerHTML = h;
     coordDashBlock('cdash');   // v9.24
+    Array.prototype.forEach.call(box.querySelectorAll('[data-dl^="goto:"]'), function (t) { t.addEventListener('click', function () { location.hash = t.dataset.dl.slice(5); }); });   // v9.25
+    wireDrillTiles(box.querySelector('.grid-tiles'), 'mdrill', function () { return { scope: 'main', taluk: DASH.taluk, hobli: DASH.hobli }; });   // v9.25
     var up = document.getElementById('dup');
     if (up) up.addEventListener('click', function () { if (DASH.hobli) DASH.hobli = ''; else DASH.taluk = ''; box.innerHTML = '<p class="small">Loading…</p>'; loadDashboard(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-drill]'), function (tr) {
@@ -1908,7 +1945,7 @@ function coordDashBlock(boxId) {
     if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
     APP.cdash = res;
     var t = res.total, isAdmin = APP.me.role === 'Admin';
-    var tile = function (n, l, s, warn) { return '<div class="tile"' + (warn ? ' style="border-color:var(--warn,#c80)"' : '') + '><div class="n">' + n + '</div><div class="l">' + l + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
+    var tile = function (n, l, s, warn, kind) { return '<div class="tile' + (kind ? ' click' : '') + '"' + (kind ? ' data-dl="' + kind + '" role="button" tabindex="0" title="Tap to see the list"' : '') + (warn ? ' style="border-color:var(--warn,#c80)"' : '') + '><div class="n">' + n + '</div><div class="l">' + l + (kind ? ' ›' : '') + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
     var range = res.from || res.to ? (res.from ? niceDate(res.from) : 'start') + ' – ' + (res.to ? niceDate(res.to) : 'today') : 'all dates';
     var h = '<div class="filters" id="cdf">' +
       (isAdmin ? '<select id="cdcoord"><option value="">All coordinators</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (CDASH.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
@@ -1917,15 +1954,17 @@ function coordDashBlock(boxId) {
       '<button class="btn sm" type="button" data-cdq="7">Last 7 days</button><button class="btn sm" type="button" data-cdq="month">This month</button><button class="btn sm" type="button" data-cdq="all">All dates</button></div>';
     h += '<p class="small">Showing: <b>' + esc(range) + '</b>' + (isAdmin && CDASH.coord ? ' · ' + esc((res.coords.filter(function (c) { return c.email === CDASH.coord; })[0] || {}).name || '') : '') + '</p>';
     h += '<div class="grid-tiles">' +
-      tile(fmtN(t.allocated), 'schools given', res.from || res.to ? 'in these dates' : 'held now') +
-      tile(fmtN(t.schoolsVisited), 'schools visited') +
-      tile(fmtN(t.volsVisited) + ' <span class="small">of ' + fmtN(t.withSchools) + '</span>', 'volunteers who visited', 'of those with schools') +
-      tile(fmtN(t.visits), 'visit forms filled') + tile(fmtN(t.a4), 'A4 forms uploaded') + tile(fmtN(t.calls), 'calls logged') +
-      tile(fmtN(t.notVisited), 'have schools, no visit yet', t.notVisited ? 'follow up with them' : '', t.notVisited > 0) + '</div>';
+      tile(fmtN(t.allocated), 'schools given', res.from || res.to ? 'in these dates' : 'held now', false, 'given') +
+      tile(fmtN(t.schoolsVisited), 'schools visited', '', false, 'visited') +
+      tile(fmtN(t.volsVisited) + ' <span class="small">of ' + fmtN(t.withSchools) + '</span>', 'volunteers who visited', 'of those with schools', false, 'show:visited') +
+      tile(fmtN(t.visits), 'visit forms filled', '', false, 'visits') + tile(fmtN(t.mom || 0), 'Miracle of Mind lives touched', '', false, 'mom') +
+      tile(fmtN(t.a4), 'A4 forms uploaded', '', false, 'a4') + tile(fmtN(t.calls), 'calls logged', '', false, 'calls') +
+      tile(fmtN(t.notVisited), 'have schools, no visit yet', t.notVisited ? 'follow up with them' : '', t.notVisited > 0, 'show:novisit') + '</div><div id="' + boxId + '-drill"></div>';
     h += '<div class="filters" style="margin-top:12px"><select id="cdshow">' + [['', 'All volunteers (' + t.volunteers + ')'], ['novisit', 'Have schools, no visit'], ['visited', 'Visited'], ['noschool', 'No schools']].map(function (o) {
       return '<option value="' + o[0] + '"' + (CDASH.show === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div><div id="cdlist"></div>';
     box.innerHTML = h;
     drawCoordDashList();
+    wireDrillTiles(box.querySelector('.grid-tiles'), boxId + '-drill', function () { return { scope: 'coord', coord: CDASH.coord, from: CDASH.from, to: CDASH.to }; });   // v9.25
     var reload = function () { coordDashBlock(boxId); };
     document.getElementById('cdfrom').addEventListener('change', function () { CDASH.from = this.value; reload(); });
     document.getElementById('cdto').addEventListener('change', function () { CDASH.to = this.value; reload(); });
@@ -1950,12 +1989,12 @@ function drawCoordDashList() {
     return CDASH.show === 'novisit' ? r.held && !r.visits : CDASH.show === 'visited' ? r.visits > 0 : CDASH.show === 'noschool' ? !r.held : true;
   });
   var h = '<p class="small">' + list.length + ' shown. Tap a name to see their volunteer card.</p><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>Phone</th>' + (isAdmin && !CDASH.coord ? '<th>Coordinator</th>' : '') +
-    '<th class="n">Schools now</th><th class="n">Given' + (res.from || res.to ? ' (dates)' : '') + '</th><th class="n">Schools visited</th><th class="n">Visit forms</th><th class="n">A4</th><th class="n">Calls</th><th>Last visit</th><th></th></tr></thead><tbody>';
+    '<th class="n">Schools now</th><th class="n">Given' + (res.from || res.to ? ' (dates)' : '') + '</th><th class="n">Schools visited</th><th class="n">Visit forms</th><th class="n">MoM lives</th><th class="n">A4</th><th class="n">Calls</th><th>Last visit</th><th></th></tr></thead><tbody>';
   list.forEach(function (r, i) {
     var st = !r.held ? (r.requestedOn ? chip('Asked for schools', 'warn') : chip('No schools', '')) : r.visits ? chip('Visiting', 'good') : chip('No visit yet', 'bad');
     h += '<tr><td>' + (i + 1) + '</td><td><button class="link" type="button" data-vcard="' + esc(r.email) + '"><b>' + esc(r.name) + '</b></button>' + (r.cluster ? '<div class="small">📍 ' + esc([r.centre, r.cluster].filter(String).join(' · ')) + '</div>' : '') + '</td>' +
       '<td>' + (r.phone ? phoneLinks(r.phone) : '-') + '</td>' + (isAdmin && !CDASH.coord ? '<td>' + esc(r.coordinatorName || '-') + '</td>' : '') +
-      '<td class="n">' + r.held + '</td><td class="n">' + r.allocated + '</td><td class="n">' + r.schoolsVisited + '</td><td class="n">' + r.visits + '</td><td class="n">' + r.a4 + '</td><td class="n">' + r.calls + '</td>' +
+      '<td class="n">' + r.held + '</td><td class="n">' + r.allocated + '</td><td class="n">' + r.schoolsVisited + '</td><td class="n">' + r.visits + '</td><td class="n">' + (r.mom || 0) + '</td><td class="n">' + r.a4 + '</td><td class="n">' + r.calls + '</td>' +
       '<td>' + (r.lastVisit ? esc(niceDate(r.lastVisit)) : '-') + '</td><td>' + st + '</td></tr>';
   });
   el.innerHTML = h + '</tbody></table></div>';
@@ -1990,6 +2029,67 @@ function volCardModal(email) {
   };
   if (APP.vols && APP.volsT && Date.now() - APP.volsT < 300000) return show();
   apiCall('volunteers').then(function (r) { if (!r.ok) { toast(r.error); return; } APP.vols = r.volunteers || []; APP.volsT = Date.now(); show(); });
+}
+// v9.25: tap a tile to see the list behind it. "show:..." tiles filter the volunteer table below instead.
+function wireDrillTiles(root, boxId, filtersFn) {
+  if (!root) return;
+  Array.prototype.forEach.call(root.querySelectorAll('[data-dl]'), function (t) {
+    var go = function () {
+      var k = t.dataset.dl;
+      Array.prototype.forEach.call(root.querySelectorAll('[data-dl]'), function (x) { x.classList.toggle('on', x === t && !x.classList.contains('on')); });
+      if (!t.classList.contains('on')) { var b0 = document.getElementById(boxId); if (b0) b0.innerHTML = ''; return; }
+      if (k.indexOf('show:') === 0) {
+        CDASH.show = k.slice(5); var sel = document.getElementById('cdshow'); if (sel) sel.value = CDASH.show; drawCoordDashList();
+        var l = document.getElementById('cdlist'); if (l) l.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        var b1 = document.getElementById(boxId); if (b1) b1.innerHTML = ''; return;
+      }
+      drillList(boxId, Object.assign(filtersFn(), { kind: k === 'mom' ? 'visits' : k }), k === 'mom');
+    };
+    t.addEventListener('click', go);
+    t.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+}
+function drillList(boxId, f, momOnly) {
+  var box = document.getElementById(boxId);
+  if (!box) return;
+  box.innerHTML = '<div class="card" style="margin-top:10px"><p class="small">Loading the list…</p></div>';
+  apiCall('dashList', { filters: f }).then(function (r) {
+    box = document.getElementById(boxId);
+    if (!box) return;
+    if (!r.ok) { box.innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
+    var rows = momOnly ? r.rows.filter(function (x) { return x.mom > 0; }) : r.rows;
+    var title = { given: 'Schools given', visited: 'Schools visited', visits: momOnly ? 'Visits with a Miracle of Mind session' : 'Visit forms filled', a4: 'A4 forms uploaded', calls: 'Calls logged' }[f.kind];
+    var dt = function (d) { return d ? esc(niceDate(d)) : '-'; };
+    var sch = function (x, view) {
+      return view && x.visitId ? '<button class="link" type="button" data-dview="' + x.id + '" data-vid="' + esc(x.visitId) + '"><b>' + esc(x.school) + '</b></button>' :
+        '<a class="link" href="' + schoolHref(x.id) + '" data-open="' + x.id + '"><b>' + esc(x.school) + '</b></a>';
+    };
+    var cols = {
+      given: [['School', function (x) { return sch(x); }], ['Place', function (x) { return esc(x.place); }], ['Volunteer', function (x) { return esc(x.vol); }], ['Given on', function (x) { return dt(x.givenOn); }], ['Last visit', function (x) { return dt(x.lastVisit); }]],
+      visited: [['School', function (x) { return sch(x, true); }], ['Place', function (x) { return esc(x.place); }], ['Volunteer', function (x) { return esc(x.vol); }], ['Visits', function (x) { return x.visits; }, 1], ['Last visit', function (x) { return dt(x.day); }],
+        ['How it went', function (x) { return esc(x.how || '-'); }], ['Planted', function (x) { return x.planted === null ? '-' : x.planted; }, 1], ['Alive', function (x) { return x.alive === null ? '-' : x.alive; }, 1], ['MoM lives', function (x) { return x.mom || 0; }, 1],
+        ['', function (x) { return x.visitId ? '<button class="btn sm" type="button" data-dview="' + x.id + '" data-vid="' + esc(x.visitId) + '">📄 View form</button>' : ''; }]],
+      visits: [['Date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x, true); }], ['Volunteer', function (x) { return esc(x.vol) + (x.source && x.source !== 'Self' ? '<div class="small">' + esc(x.source) + '</div>' : ''); }], ['How it went', function (x) { return esc(x.how || '-'); }],
+        ['Planted', function (x) { return x.planted === null ? '-' : x.planted; }, 1], ['Alive', function (x) { return x.alive === null ? '-' : x.alive; }, 1], ['MoM lives', function (x) { return x.mom || 0; }, 1],
+        ['', function (x) { return '<button class="btn sm" type="button" data-dview="' + x.id + '" data-vid="' + esc(x.visitId) + '">📄 View form</button>'; }]],
+      a4: [['Visit date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }],
+        ['Files', function (x) { return x.files.map(function (l, k) { return '<a class="link" href="' + esc(l) + '" target="_blank" rel="noopener">File ' + (k + 1) + '</a>'; }).join(' '); }], ['', function (x) { return x.done ? chip('Done', 'good') : chip('Waiting for the office'); }]],
+      calls: [['Date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }], ['Spoke to', function (x) { return esc(x.who || '-'); }], ['How it went', function (x) { return esc(x.how || '-'); }], ['Notes', function (x) { return '<span class="small">' + esc(x.notes || '') + '</span>'; }]]
+    }[f.kind];
+    var momSum = rows.reduce(function (t, x) { return t + (x.mom || 0); }, 0);
+    var h = '<div class="card" style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(title) + ' (' + rows.length + ')</b><button class="btn sm" type="button" data-dclose="1">Close</button></div>' +
+      (f.kind === 'visited' || f.kind === 'visits' ? '<p class="small">Tap a school to open the filled form.' + (momSum ? ' Miracle of Mind lives touched: <b>' + fmtN(momSum) + '</b>.' : '') + '</p>' : '') +
+      (r.total > r.rows.length ? '<p class="small">Showing the newest ' + r.rows.length + ' of ' + r.total + '.</p>' : '');
+    if (!rows.length) h += '<p class="small">Nothing here' + (f.from || f.to ? ' for these dates' : '') + '.</p>';
+    else h += '<div class="tbl-wrap"><table><thead><tr><th>#</th>' + cols.map(function (c) { return '<th' + (c[2] ? ' class="n"' : '') + '>' + c[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td>' + cols.map(function (c) { return '<td' + (c[2] ? ' class="n"' : '') + '>' + c[1](x) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+    box.innerHTML = h + '</div>';
+    box.querySelector('[data-dclose]').addEventListener('click', function () { box.innerHTML = ''; Array.prototype.forEach.call(document.querySelectorAll('.tile.on'), function (t) { t.classList.remove('on'); }); });
+    wireOpenLinks(box);
+    Array.prototype.forEach.call(box.querySelectorAll('[data-dview]'), function (b) {
+      b.addEventListener('click', function () { APP.autoView = { school: b.dataset.dview, visit: b.dataset.vid }; openSchoolFrom(b.dataset.dview); });
+    });
+  });
 }
 /* ===== END P7.2b ===== */
 
@@ -2318,18 +2418,32 @@ function screenA4List() {
     if (!res.ok) { setMain(subTabs() + '<div class="msg bad">' + esc(res.error) + '</div>'); wireSubTabs(); return; }
     var list = res.uploads || [], show = APP.a4show || 'waiting';
     var shown = list.filter(function (u) { return show === 'all' || (show === 'waiting' ? !u.entered : u.entered); });
-    var h = subTabs() + '<h2>Uploaded A4 forms</h2><div class="filters"><select id="a4show">' + [['waiting', 'Waiting for the office'], ['entered', 'Entered'], ['all', 'All']].map(function (x) {
-      return '<option value="' + x[0] + '"' + (show === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select><span class="small">' + shown.length + ' shown. Open the files, then "Enter this form" fills the visit for the volunteer.</span></div>';
+    var nDone = list.filter(function (u) { return u.entered; }).length;
+    var h = subTabs() + '<h2>Uploaded A4 forms</h2><div class="filters"><select id="a4show">' + [['waiting', 'Waiting for the office'], ['entered', 'Done (backup, ' + nDone + ')'], ['all', 'All']].map(function (x) {
+      return '<option value="' + x[0] + '"' + (show === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select><span class="small">' + shown.length + ' shown. First check "Visit form": if the volunteer already filled it, just tap "Mark done". If not, "Enter this form" fills the visit (it is then done by itself).</span></div>';
     if (!shown.length) { setMain(h + '<div class="card">Nothing here.</div>'); wireSubTabs(); wireA4Show(); return; }
-    h += '<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Visit date</th><th>School</th><th>Volunteer</th><th>Files</th><th>Note</th><th>Status</th></tr></thead><tbody>';
+    h += '<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Visit date</th><th>School</th><th>Volunteer</th><th>Files</th><th>Note</th><th>Visit form</th><th>Status</th></tr></thead><tbody>';
     shown.forEach(function (u, i) {
       h += '<tr><td>' + (i + 1) + '</td><td>' + esc(u.visitDate) + '<div class="small">uploaded ' + esc(u.uploadedOn) + '</div></td><td><button class="link" type="button" data-open="' + u.schoolId + '">' + esc(u.school) + '</button></td><td>' + esc(u.by) + '</td>' +
         '<td>' + u.links.map(function (l, k) { return '<a class="link" href="' + esc(l) + '" target="_blank" rel="noopener">File ' + (k + 1) + '</a>'; }).join('<br>') + '</td>' +
-        '<td>' + esc(u.note || '-') + '</td><td>' + (u.entered ? chip('Entered', 'good') + '<div class="small">' + esc(u.enteredBy) + '</div>' : '<button class="btn sm primary" type="button" data-enter="' + esc(u.id) + '">Enter this form</button>') + '</td></tr>';
+        '<td>' + esc(u.note || '-') + '</td><td>' + a4FilledCell(u) + '</td><td>' + (u.entered ? chip(u.markedDone ? 'Marked done' : 'Entered', 'good') + '<div class="small">' + esc(u.enteredBy) + (u.enteredOn ? ', ' + esc(u.enteredOn) : '') + '</div>' +
+          (u.markedDone ? '<button class="btn sm" type="button" data-a4undo="' + esc(u.id) + '">Put back</button>' : '') :
+          '<div style="display:flex;gap:6px;flex-wrap:wrap">' + (u.sameDay ? '' : '<button class="btn sm primary" type="button" data-enter="' + esc(u.id) + '">Enter this form</button>') +
+          '<button class="btn sm' + (u.sameDay ? ' primary' : '') + '" type="button" data-a4done="' + esc(u.id) + '">Mark done</button>' + (u.sameDay ? '<button class="btn sm" type="button" data-enter="' + esc(u.id) + '">Enter anyway</button>' : '') + '</div>') + '</td></tr>';
     });
     setMain(h + '</tbody></table></div>'); wireSubTabs(); wireA4Show();
     Array.prototype.forEach.call(document.querySelectorAll('[data-open]'), function (b) {
       b.addEventListener('click', function () { openSchoolFrom(b.dataset.open); });
+    });
+    wireA4Done(document.getElementById('main'), function () { route(); });   // v9.25
+    Array.prototype.forEach.call(document.querySelectorAll('[data-a4undo]'), function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true;
+        apiCall('a4Done', { id: b.dataset.a4undo, undo: true }).then(function (r) { if (!r.ok) { b.disabled = false; toast(r.error); return; } toast('Put back in the waiting list.'); route(); });
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-a4view]'), function (b) {
+      b.addEventListener('click', function () { APP.autoView = { school: b.dataset.school, visit: b.dataset.a4view }; openSchoolFrom(b.dataset.school); });
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-enter]'), function (b) {
       b.addEventListener('click', function () {
@@ -2339,6 +2453,15 @@ function screenA4List() {
       });
     });
   });
+}
+// v9.25: was a visit form already filled for this school? Same day first, then other days.
+function a4FilledCell(u) {
+  var v = u.visits || [];
+  if (!v.length) return '<span class="small">No visit form yet</span>';
+  var same = v.filter(function (x) { return x.day === u.visitDay; }), other = v.filter(function (x) { return x.day !== u.visitDay; });
+  var btn = function (x) { return '<button class="btn sm" type="button" data-a4view="' + esc(x.id) + '" data-school="' + u.schoolId + '">📄 ' + esc(x.date) + '</button>'; };
+  return (same.length ? chip('✓ Already filled for this date', 'good') + '<div style="margin-top:4px">' + same.map(btn).join(' ') + '</div>' : '') +
+    (other.length ? '<div class="small" style="margin-top:4px">' + (same.length ? 'Other visits:' : 'Other dates filled:') + '</div><div>' + other.slice(0, 4).map(btn).join(' ') + '</div>' : '');
 }
 function wireA4Show() {
   var s = document.getElementById('a4show');
@@ -2555,6 +2678,7 @@ function drawCoordinators() {
     });
   });
   wireTakeBack('#clist', drawCoordinators);
+  if (APP.openCoordVol) wirePersonPanel('#clist', drawCoordinators);   // v9.25
 }
 function coordPanel(c, mine) {
   if (!mine.length) return '<span class="small">No volunteers with ' + esc(c.name) + ' yet.</span>';
@@ -2565,7 +2689,7 @@ function coordPanel(c, mine) {
       '<span class="small">' + esc(v.email) + ' · ' + v.schools + ' school' + (v.schools === 1 ? '' : 's') + ', ' + v.visited + ' visited</span>' +
       '<span style="display:flex;gap:6px;align-items:center"><select data-chsel="' + esc(v.email) + '" aria-label="Coordinator"><option value="">No coordinator</option>' + coordOptions(v.coordinator) + '</select>' +
       '<button class="btn sm" type="button" data-chco="' + esc(v.email) + '">Change</button></span></div>' +
-      (open ? '<div style="margin:6px 0 0 14px">' + schoolRows(v) + '</div>' : '') + '</div>';
+      (open ? '<div style="margin:6px 0 0 14px">' + personPanel(v) + '</div>' : '') + '</div>';   // v9.25: the same panel as in Volunteers (card, schools, dates, remarks, changes)
   }).join('');
 }
 /* ===== END P7.6 ===== */
