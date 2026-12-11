@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-07 v9.25';
+var APP_VERSION = '2026-12-11 v9.26';
 // ===== END 0.0 =====
 
 
@@ -156,7 +156,8 @@ var APP_TABS = {
               'Added on', 'Added by', 'Changed on', 'Changed by',
               'Available dates (changed)', 'Dates changed by', 'Dates changed on',   // v9.19: dates changed by a coordinator (blank = the form's dates)
               'ToolKit agreed on', 'Schools requested on',   // v9.22: ToolKit step and the request for schools
-              'Coordinator set on', 'Oriented on', 'Oriented by'],   // v9.23: coordinator filled from the mapping tab → "call and orient" 
+              'Coordinator set on', 'Oriented on', 'Oriented by',   // v9.23: coordinator filled from the mapping tab → "call and orient"
+              'Mapped coordinator'],   // v9.26: the last coordinator the mapping tab gave this person (to notice when the mapping tab changes)
   'School Status': ['School ID', 'UDISE Code', 'School Name', 'Assigned to', 'Assigned on', 'Assigned by',
                     'Not willing', 'Not willing reason', 'Not willing by', 'Not willing on',
                     'Book given', 'Book date', 'Book by',
@@ -1263,17 +1264,30 @@ function applyMapping_() {
   });
   if (added.length) append_(vol, added);
   touch_(); data = read_(vol);
+  // v9.26: "Mapped coordinator" remembers what the mapping tab said last time.
+  //  - empty Coordinator                  -> take the mapping tab's coordinator (as before)
+  //  - the mapping tab changed for them   -> follow it, even over a change made in the app
+  //  - the mapping tab did not change     -> leave the Coordinator as it is (a change made in the app stays)
+  //  - first run (nothing remembered yet) -> only remember; nothing is moved
+  var hasMapped = data.head.indexOf('Mapped coordinator') >= 0, moved = 0;
   Object.keys(map.vols).forEach(function (ve) {
     var m = map.vols[ve], row = mainRowOf_(data.rows, ve);
     if (!row || ve === m.coord || !/^vol/i.test(String(clean_(get_(row, 'Role'))))) return;
-    if (String(clean_(get_(row, 'Coordinator')) || '').trim()) return;   // never overwrite
-    var put = { 'Coordinator': m.coord };
-    if (hasFlag) put['Coordinator set on'] = now_();
+    var cur = email_(get_(row, 'Coordinator')), last = hasMapped ? email_(get_(row, 'Mapped coordinator')) : '';
+    var put = {};
+    if (!cur) {
+      put['Coordinator'] = m.coord; put['Coordinator set on'] = now_(); set++;
+    } else if (hasMapped && last && last !== m.coord && cur !== m.coord) {
+      put['Coordinator'] = m.coord; put['Coordinator set on'] = now_(); put['Oriented on'] = ''; put['Oriented by'] = '';
+      put['Changed on'] = now_(); put['Changed by'] = 'Mapping tab (' + last + ' to ' + m.coord + ')'; moved++;
+    }
+    if (hasMapped && last !== m.coord) put['Mapped coordinator'] = m.coord;
+    if (!Object.keys(put).length) return;
     putRow_(vol, data, row._row, put);
-    forgetPerson_(ve); set++;
+    if (put['Coordinator']) forgetPerson_(ve);
   });
-  if (set || added.length || roles) log_('refresh', 'Mapping tab applied', set + ' volunteers given a coordinator, ' + added.length + ' coordinators added, ' + roles + ' made Coordinator');
-  return { set: set, added: added.length, roles: roles };
+  if (set || moved || added.length || roles) log_('refresh', 'Mapping tab applied', set + ' volunteers given a coordinator, ' + moved + ' moved because the mapping tab changed, ' + added.length + ' coordinators added, ' + roles + ' made Coordinator');
+  return { set: set, moved: moved, added: added.length, roles: roles };
 }
 // v9.23: "Called and oriented" by the coordinator (their own volunteers) or an admin
 function oriented_(person, req) {
@@ -2815,7 +2829,7 @@ function setupAll() {
   lines.push('Vol tab: ' + r.added + ' sign-ups added' + (r.note ? ' (' + r.note + ')' : ''));
   fresh_();
   lines = lines.concat(backfillToolkit_());   // v9.22
-  try { fresh_(); var mp = applyMapping_(); lines.push('Mapping tab: ' + mp.set + ' volunteers given a coordinator, ' + mp.added + ' coordinators added'); } catch (e) { lines.push('Mapping tab: ' + e.message); }   // v9.23
+  try { fresh_(); var mp = applyMapping_(); lines.push('Mapping tab: ' + mp.set + ' volunteers given a coordinator, ' + (mp.moved || 0) + ' moved, ' + mp.added + ' coordinators added'); } catch (e) { lines.push('Mapping tab: ' + e.message); }   // v9.23
   lines = lines.concat(startVolRefresh_());
   // forget the short-term memories, so the app reads everything fresh
   ['schools', 'sd'].forEach(function (k) { cacheDrop_(cacheKey_(k)); });
