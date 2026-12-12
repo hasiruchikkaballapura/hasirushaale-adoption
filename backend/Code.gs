@@ -1393,7 +1393,7 @@ function volunteerList_(person) {
     var pT = String(clean_(get_(su, 'Taluk'))), pH = String(clean_(get_(su, 'Hobli'))), pG = String(clean_(get_(su, 'Gram Panchayat')));
     var area = [pT, pH, pG].filter(String).join(' · ');
     var c = coordOf(r);
-    var fd = formDates_(su), ch = String(clean_(get_(r, 'Available dates (changed)')) || ''), chOn = get_(r, 'Dates changed on');
+    var fd = formDates_(su), ch = datesCell_(get_(r, 'Available dates (changed)')), chOn = get_(r, 'Dates changed on');
     var mp = mapping.vols[login] || {}, setOn = get_(r, 'Coordinator set on');
     return {
       cluster: mp.cluster || '',                                                         // v9.23: from the mapping tab
@@ -1486,6 +1486,11 @@ function formDates_(su) {
 }
 // v9.19: a coordinator (their own volunteers) or the admin changes a volunteer's available dates.
 // req: email, dates ['yyyy-mm-dd', ...] (an empty list = not available), or reset: true (back to the form's dates).
+// v9.26: the Sheet turns a single date like 2026-12-17 into a real date, so read it back as yyyy-mm-dd.
+function datesCell_(v) {
+  if (v instanceof Date) return ist_(v, 'yyyy-MM-dd');
+  return String(clean_(v) || '');
+}
 function saveDates_(person, req) {
   need_(person, 'Coordinator');
   var email = email_(req.email), sh = tab_('Vol tab'), data = read_(sh);
@@ -1496,7 +1501,7 @@ function saveDates_(person, req) {
   var dates = (req.dates || []).map(String).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); });
   dates = dates.filter(function (x, i) { return dates.indexOf(x) === i; }).sort();
   var val = req.reset ? '' : (dates.length ? dates.join(', ') : 'None');
-  putRow_(sh, data, row._row, { 'Available dates (changed)': val, 'Dates changed by': req.reset ? '' : person.email, 'Dates changed on': req.reset ? '' : now_() });
+  putRow_(sh, data, row._row, { 'Available dates (changed)': dates.length === 1 && !req.reset ? "'" + val : val, 'Dates changed by': req.reset ? '' : person.email, 'Dates changed on': req.reset ? '' : now_() });
   log_(person.email, 'Available dates changed', email + ': ' + (val || 'back to the form\'s dates'));
   return { ok: true, dates: dates, reset: !!req.reset, on: ist_(new Date(), 'd MMM yyyy') };
 }
