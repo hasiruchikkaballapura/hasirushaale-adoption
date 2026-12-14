@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-14 v9.27';
+var APP_VERSION = '2026-12-14 v9.28';
 // ===== END 0.0 =====
 
 
@@ -1221,12 +1221,80 @@ function refreshVolTab() {
     }
     var mp = { set: 0 };
     try { touch_(); mp = applyMapping_(); } catch (e) { log_('refresh', 'Mapping tab not applied', String(e.message || e)); }   // v9.23
+    try { touch_(); refreshVolLists_(); } catch (e) { log_('refresh', 'Volunteer list tabs not refreshed', String(e.message || e)); }   // v9.28
     return { added: add.length, mapped: mp.set, coordinatorsAdded: mp.added || 0 };
   } finally {
     lock.releaseLock();
   }
 }
 // ===== END 40.1 =====
+
+// ===== START 40.3 Volunteer list tabs (v9.28) =====
+// Four tabs for the team (the app itself never reads them), rebuilt every 15 minutes with the Vol tab refresh:
+// Active volunteers only (no coordinators, admins or RRK's test accounts), grouped by vehicle (Two- or Four-wheeler
+// in the Phase 2 form) and language (Kannada or Telugu). The "Additional remark" column is typed by the team and kept,
+// by email, even when the person moves to another tab. Only the columns A:AB are written; extra columns are not touched. Rows of people who visited turn light green (conditional format).
+var VOL_LIST_TABS = ['Vols - Vehicle + Kannada or Telugu', 'Vols - Vehicle, no Kannada or Telugu', 'Vols - Kannada or Telugu, no vehicle', 'Vols - Others'];
+var VOL_LIST_SKIP = ['ranganatha.kulkarni@sadhguru.org', 'rrkulkarni2026@gmail.com'];
+var VOL_LIST_HEAD = ['#', 'Name', 'Email', 'Calling number', 'WhatsApp', 'Gender', 'Age', 'Languages', 'Commute', 'Lives in', 'Nearest centre', 'Cluster',
+  'Coordinator', 'Inner Engineering', 'Duration', 'Available dates', 'Bluetooth speaker', 'Registered on', 'Schools now', 'Schools as partner',
+  'Schools visited', 'Visit forms', 'A4 forms', 'Last visit', 'Visited?', 'Remarks from facilitator', 'Additional remark', 'Why in this tab'];
+function refreshVolLists() { return refreshVolLists_(); }   // run by hand from the editor if needed
+function refreshVolLists_() {
+  var admin = { role: 'Admin', email: '', name: '' };
+  var vols = volunteerList_(admin), vis = {}, names = {};
+  volVisitors_(admin, { scope: 'coord' }).rows.forEach(function (x) { vis[x.email] = x; });
+  read_(tab_('Vol tab')).rows.forEach(function (r) { var e = email_(get_(r, 'Login email')); if (e && !names[e]) names[e] = clean_(get_(r, 'Name')) || e; });
+  var kept = {}, iRem = VOL_LIST_HEAD.indexOf('Additional remark');
+  VOL_LIST_TABS.forEach(function (t) {
+    var sh = tab_(t);
+    if (!sh || sh.getLastRow() < 2) return;
+    var v = sh.getRange(1, 1, sh.getLastRow(), Math.max(sh.getLastColumn(), iRem + 1)).getValues(), h = v[0].map(String);
+    var cE = h.indexOf('Email'), cR = h.indexOf('Additional remark');
+    if (cE < 0 || cR < 0) return;
+    v.slice(1).forEach(function (r) { var e = email_(r[cE]); if (e && String(r[cR]).trim()) kept[e] = r[cR]; });
+  });
+  var groups = [[], [], [], []];
+  vols.forEach(function (v) {
+    if (!/^active$/i.test(v.status) || !/^vol/i.test(v.role) || VOL_LIST_SKIP.indexOf(v.email) >= 0) return;
+    var f = v.form || {}, veh = /two.?wheeler|four.?wheeler/i.test(f.commute || ''), lang = /kannada|telugu|telgu/i.test(f.languages || '');
+    var g = !f.filled ? 3 : veh && lang ? 0 : veh ? 1 : lang ? 2 : 3;
+    var why = g < 3 ? '' : !f.filled ? 'Did not fill the Phase 2 form' : 'No vehicle, no Kannada or Telugu';
+    var x = vis[v.email] || { visits: 0, a4: 0, schoolsVisited: 0, lastVisit: '' };
+    var dates = v.datesChanged ? (v.dates.length ? v.dates.join(', ') : 'Not available') + ' (changed by coordinator)' :
+      f.dayDates || (f.checkIn ? f.checkIn + ' to ' + (f.checkOut || '?') : '');
+    var rem = (v.remarks || []).map(function (m) { return (m.on ? m.on + ' ' : '') + (names[m.by] || m.by) + ': ' + m.remark; }).join('\n');
+    var lv = x.lastVisit ? x.lastVisit.split('-').reverse().join('/') : '';
+    groups[g].push(['', v.name, v.email, f.calling || v.phone || '', f.whatsapp || '', f.gender || '', f.age ? parseInt(f.age, 10) : '', f.languages || '', f.commute || '',
+      f.residence || '', v.centre || '', v.cluster || '', v.coordinatorName || '', f.innerEngineering || '', f.duration || v.duration || '', dates, f.speaker || '',
+      f.registeredOn ? String(f.registeredOn).replace(/,.*$|\s+\d{1,2}:\d{2}.*$/, '') : '', v.schools || 0, v.supporting || 0, x.schoolsVisited, x.visits, x.a4, lv,
+      x.visits || x.a4 ? 'Yes' : 'No', rem, kept[v.email] || '', why]);
+  });
+  var out = [];
+  VOL_LIST_TABS.forEach(function (t, i) {
+    var rows = groups[i].sort(function (a, b) { return (a[12] + '|' + a[1]).toLowerCase() < (b[12] + '|' + b[1]).toLowerCase() ? -1 : 1; });
+    rows.forEach(function (r, k) { r[0] = k + 1; });
+    var sh = tab_(t), isNew = !sh;
+    if (isNew) sh = book_().insertSheet(t);
+    var old = sh.getLastRow(), all = [VOL_LIST_HEAD].concat(rows);
+    while (all.length < old) all.push(VOL_LIST_HEAD.map(function () { return ''; }));
+    sh.getRange(1, 1, all.length, all[0].length).setValues(all);
+    try {
+      sh.setFrozenRows(1);
+      sh.getRange(1, 1, 1, VOL_LIST_HEAD.length).setFontWeight('bold').setBackground('#d9d9d9').setWrap(true);
+      var rules = sh.getConditionalFormatRules();
+      if (!rules.length) {
+        rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$Y2="Yes"').setBackground('#d9f0d3')
+          .setRanges([sh.getRange(2, 1, Math.max(sh.getMaxRows() - 1, 1), VOL_LIST_HEAD.length)]).build());
+        sh.setConditionalFormatRules(rules);
+      }
+      if (isNew) { sh.setFrozenColumns(2); sh.setColumnWidth(16, 260); sh.setColumnWidth(26, 360); sh.setColumnWidth(27, 360); }
+    } catch (e) { /* formatting is only a nicety */ }
+    out.push(t + ': ' + rows.length);
+  });
+  return out;
+}
+// ===== END 40.3 =====
 
 // ===== START 40.2 Email spelling check =====
 // v9.23: the tab "Centre - Facilitator - Volunteer Mapping" (kept by the team). Its per-volunteer table has
