@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-11 v9.26">
+<meta name="app-version" content="2026-12-14 v9.27">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1870,6 +1870,7 @@ function loadDashboard() {
       tile(fmtN(t.adopted), 'schools adopted', 'of ' + fmtN(t.schools), 'given') +
       tile(fmtN(t.visited), 'schools visited', pct(t.visited, t.adopted) + ' of adopted', 'visited') +
       tile(fmtN(t.mom), 'Miracle of Mind lives touched', 'students, teachers and others', 'mom') +
+      (d.visitorsEver ? tile(fmtN(d.visitorsEver.all), 'volunteers who ever visited', fmtN(d.visitorsEver.active) + ' active · ' + fmtN(d.visitorsEver.inactive) + ' not active now', 'vols') : '') +   // v9.27
       tile(fmtN(t.planted), 'saplings planted', 'of ' + fmtN(t.given) + ' given (' + pct(t.planted, t.given) + ')') +
       tile(fmtN(t.alive), 'saplings alive', 'of ' + fmtN(t.planted) + ' planted') +
       tile(pct(t.alive, t.planted), 'survival: alive ÷ planted') +
@@ -1957,6 +1958,7 @@ function coordDashBlock(boxId) {
       tile(fmtN(t.allocated), 'schools given', res.from || res.to ? 'in these dates' : 'held now', false, 'given') +
       tile(fmtN(t.schoolsVisited), 'schools visited', '', false, 'visited') +
       tile(fmtN(t.volsVisited) + ' <span class="small">of ' + fmtN(t.withSchools) + '</span>', 'volunteers who visited', 'of those with schools', false, 'show:visited') +
+      (t.visitorsEver ? tile(fmtN(t.visitorsEver.all), 'volunteers who ever visited', fmtN(t.visitorsEver.active) + ' active · ' + fmtN(t.visitorsEver.inactive) + ' not active now', false, 'vols') : '') +   // v9.27
       tile(fmtN(t.visits), 'visit forms filled', '', false, 'visits') + tile(fmtN(t.mom || 0), 'Miracle of Mind lives touched', '', false, 'mom') +
       tile(fmtN(t.a4), 'A4 forms uploaded', '', false, 'a4') + tile(fmtN(t.calls), 'calls logged', '', false, 'calls') +
       tile(fmtN(t.notVisited), 'have schools, no visit yet', t.notVisited ? 'follow up with them' : '', t.notVisited > 0, 'show:novisit') + '</div><div id="' + boxId + '-drill"></div>';
@@ -2058,7 +2060,7 @@ function drillList(boxId, f, momOnly) {
     if (!box) return;
     if (!r.ok) { box.innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
     var rows = momOnly ? r.rows.filter(function (x) { return x.mom > 0; }) : r.rows;
-    var title = { given: 'Schools given', visited: 'Schools visited', visits: momOnly ? 'Visits with a Miracle of Mind session' : 'Visit forms filled', a4: 'A4 forms uploaded', calls: 'Calls logged' }[f.kind];
+    var title = { given: 'Schools given', visited: 'Schools visited', visits: momOnly ? 'Visits with a Miracle of Mind session' : 'Visit forms filled', a4: 'A4 forms uploaded', calls: 'Calls logged', vols: 'Volunteers who ever visited a school' }[f.kind];
     var dt = function (d) { return d ? esc(niceDate(d)) : '-'; };
     var sch = function (x, view) {
       return view && x.visitId ? '<button class="link" type="button" data-dview="' + x.id + '" data-vid="' + esc(x.visitId) + '"><b>' + esc(x.school) + '</b></button>' :
@@ -2074,11 +2076,15 @@ function drillList(boxId, f, momOnly) {
         ['', function (x) { return '<button class="btn sm" type="button" data-dview="' + x.id + '" data-vid="' + esc(x.visitId) + '">📄 View form</button>'; }]],
       a4: [['Visit date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }],
         ['Files', function (x) { return x.files.map(function (l, k) { return '<a class="link" href="' + esc(l) + '" target="_blank" rel="noopener">File ' + (k + 1) + '</a>'; }).join(' '); }], ['', function (x) { return x.done ? chip('Done', 'good') : chip('Waiting for the office'); }]],
+      vols: [['Volunteer', function (x) { return '<button class="link" type="button" data-vcard="' + esc(x.email) + '"><b>' + esc(x.name) + '</b></button>'; }],
+        ['Now', function (x) { return x.active ? chip('Active', 'good') : chip(x.status || 'Not active', 'bad'); }], ['Coordinator', function (x) { return esc(x.coordinatorName || '-'); }],
+        ['Schools visited', function (x) { return x.schoolsVisited; }, 1], ['Visit forms', function (x) { return x.visits; }, 1], ['A4', function (x) { return x.a4; }, 1], ['Schools now', function (x) { return x.held; }, 1], ['Last visit', function (x) { return dt(x.lastVisit); }]],
       calls: [['Date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }], ['Spoke to', function (x) { return esc(x.who || '-'); }], ['How it went', function (x) { return esc(x.how || '-'); }], ['Notes', function (x) { return '<span class="small">' + esc(x.notes || '') + '</span>'; }]]
     }[f.kind];
     var momSum = rows.reduce(function (t, x) { return t + (x.mom || 0); }, 0);
     var h = '<div class="card" style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>' + esc(title) + ' (' + rows.length + ')</b><button class="btn sm" type="button" data-dclose="1">Close</button></div>' +
       (f.kind === 'visited' || f.kind === 'visits' ? '<p class="small">Tap a school to open the filled form.' + (momSum ? ' Miracle of Mind lives touched: <b>' + fmtN(momSum) + '</b>.' : '') + '</p>' : '') +
+      (f.kind === 'vols' ? '<p class="small">Present and past volunteers who filled a visit form or uploaded an A4 form: <b>' + fmtN(r.active || 0) + ' active</b>, ' + fmtN(r.inactive || 0) + ' not active now. Tap a name to see their volunteer card.</p>' : '') +
       (r.total > r.rows.length ? '<p class="small">Showing the newest ' + r.rows.length + ' of ' + r.total + '.</p>' : '');
     if (!rows.length) h += '<p class="small">Nothing here' + (f.from || f.to ? ' for these dates' : '') + '.</p>';
     else h += '<div class="tbl-wrap"><table><thead><tr><th>#</th>' + cols.map(function (c) { return '<th' + (c[2] ? ' class="n"' : '') + '>' + c[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -2086,6 +2092,7 @@ function drillList(boxId, f, momOnly) {
     box.innerHTML = h + '</div>';
     box.querySelector('[data-dclose]').addEventListener('click', function () { box.innerHTML = ''; Array.prototype.forEach.call(document.querySelectorAll('.tile.on'), function (t) { t.classList.remove('on'); }); });
     wireOpenLinks(box);
+    Array.prototype.forEach.call(box.querySelectorAll('[data-vcard]'), function (b) { b.addEventListener('click', function () { volCardModal(b.dataset.vcard); }); });   // v9.27
     Array.prototype.forEach.call(box.querySelectorAll('[data-dview]'), function (b) {
       b.addEventListener('click', function () { APP.autoView = { school: b.dataset.dview, visit: b.dataset.vid }; openSchoolFrom(b.dataset.dview); });
     });
@@ -2305,12 +2312,13 @@ function drawGroups() {
   if (!res || !fl) return;
   var m = document.getElementById('aprefmatch'); if (m) m.textContent = prefText(res.pref);
   var h = '<p class="small">' + fmtN(res.total) + ' group' + (res.total === 1 ? '' : 's') + (res.total > res.groups.length ? ', first ' + res.groups.length + ' shown' : '') +
-    '. Groups are in the Sheet order: Vol 1 has the biggest planting. The taluk is the first school\'s.</p>';
+    '. Groups are in the Sheet order: Vol 1 has the biggest planting. The taluk is the first school\'s.</p>' +
+    (res.counts ? '<p class="small"><b>Schools in these ' + fmtN(res.total) + ' group' + (res.total === 1 ? '' : 's') + ': ' + fmtN(res.counts.schools) + '</b> · ' + fmtN(res.counts.free) + ' not given yet · ' + fmtN(res.counts.given) + ' given · ' + fmtN(res.counts.visited) + ' visited</p>' : '');   // v9.27
   res.groups.forEach(function (g) {
     var free = g.schools.filter(function (s) { return !s.assignedTo; }).map(function (s) { return s.id; });
     var back = g.schools.filter(function (s) { return s.assignedTo && (APP.me.role === 'Admin' || s.mine); }).map(function (s) { return s.id; });
     h += '<div class="group ' + g.state + '"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>Vol ' + g.no + ' · ' + esc(g.taluk) + '</b>' +
-      '<span class="small">' + fmtN(g.saplings) + ' saplings' + (g.seeds ? ' + ' + fmtN(g.seeds) + ' seeds' : '') + ' · ' + { free: 'Free', partly: 'Partly given', given: 'Given' }[g.state] + '</span></div>';
+      '<span class="small">' + fmtN(g.saplings) + ' saplings' + (g.seeds ? ' + ' + fmtN(g.seeds) + ' seeds' : '') + ' · ' + { free: 'Free', partly: 'Partly given', given: 'Given' }[g.state] + ' · ' + g.schools.length + ' school' + (g.schools.length === 1 ? '' : 's') + ': ' + g.given + ' given, ' + (g.schools.length - g.given) + ' not given' + (g.visited ? ', ' + g.visited + ' visited' : '') + '</span></div>';
     g.schools.forEach(function (s, i) {
       h += '<div class="list-row"><span class="sl">' + (i + 1) + '.</span><a class="link" href="' + schoolHref(s.id) + '" data-open="' + s.id + '">' + esc(s.name) + '</a> ' +
         '<span class="small">' + esc([s.village, s.gp, s.hobli, s.taluk].filter(String).join(' · ')) + ' · ' + esc(s.activity) + '</span> ' +
@@ -2359,7 +2367,7 @@ function drawFind() {
   var res = APP.findRes, fl = document.getElementById('flist');
   if (!res || !fl) return;
   var m = document.getElementById('aprefmatch'); if (m) m.textContent = prefText(res.pref);
-  var h = '<p class="small">' + fmtN(res.total) + ' school' + (res.total === 1 ? '' : 's') + (res.total > res.schools.length ? ', first ' + res.schools.length + ' shown' : '') + '. Tick schools, then Give or Take back.</p>';
+  var h = '<p class="small">' + fmtN(res.total) + ' school' + (res.total === 1 ? '' : 's') + (res.total > res.schools.length ? ', first ' + res.schools.length + ' shown' : '') + '. Highest saplings first. Tick schools, then Give or Take back.</p>';
   h += '<div class="bar"><span class="small" id="fcount">0 ticked</span><button class="btn sm primary" type="button" id="fgive">Give ticked</button><button class="btn sm" type="button" id="fback">Take back ticked</button></div>';
   h += '<div class="tbl-wrap"><table><thead><tr><th><input type="checkbox" id="fall" aria-label="Tick all shown"></th><th class="n">Sl. No.</th><th>School</th><th>Place</th><th class="n">Students</th><th>Given in Phase 1</th><th>With</th></tr></thead><tbody>';
   res.schools.forEach(function (s) {

@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-11 v9.26';
+var APP_VERSION = '2026-12-14 v9.27';
 // ===== END 0.0 =====
 
 
@@ -693,6 +693,7 @@ function findSchools_(f, person) {
     }
     return true;
   });
+  list = list.slice().sort(function (a, b) { return (b.saplings || 0) - (a.saplings || 0) || a.id - b.id; });   // v9.27: highest saplings first
   var uniq = function (arr) { return arr.filter(function (v, i) { return v && arr.indexOf(v) === i; }).sort(); };
   return {
     total: list.length,
@@ -1006,7 +1007,9 @@ function groupList_(f, person) {
     return true;
   });
   var taluks = all.map(function (s) { return s.taluk; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }).sort();
-  return { total: list.length, groups: list.slice(0, Math.max(25, Number(f.limit) || 25)), taluks: taluks, pref: pref };
+  var cnt = { schools: 0, given: 0, free: 0, visited: 0 };   // v9.27: individual schools in all the groups that match
+  list.forEach(function (g) { cnt.schools += g.schools.length; cnt.given += g.given; cnt.free += g.schools.length - g.given; cnt.visited += g.visited; });
+  return { total: list.length, counts: cnt, groups: list.slice(0, Math.max(25, Number(f.limit) || 25)), taluks: taluks, pref: pref };
 }
 // ===== END 30.1 =====
 
@@ -2476,6 +2479,7 @@ function dashboard_(f) {
     level: level, taluk: f.taluk || '', hobli: f.hobli || '', total: total,
     rows: Object.keys(rows).sort().map(function (k) { return Object.assign({ name: k }, rows[k]); }),
     volunteersWithSchools: vols.filter(function (r) { return withSchools[email_(get_(r, 'Login email'))]; }).length,
+    visitorsEver: (function () { var v = volVisitors_({ role: 'Admin' }, { scope: 'main', taluk: f.taluk, hobli: f.hobli }); return { all: v.all, active: v.active, inactive: v.inactive }; })(),   // v9.27
     a4Waiting: a4, correctionsWaiting: pend, totalSaplingsRecord: all.reduce(function (t, s) { return t + (s.saplings || 0); }, 0),
     totalSeedsRecord: all.reduce(function (t, s) { return t + (s.seeds || 0); }, 0)
   };
@@ -2543,7 +2547,8 @@ function coordDash_(person, f) {
     total: { volunteers: rows.length, withSchools: rows.filter(function (x) { return x.held; }).length,
              allocated: sum('allocated'), schoolsVisited: Object.keys(allVisited).length,
              volsVisited: rows.filter(function (x) { return x.visits; }).length, visits: sum('visits'), a4: sum('a4'), calls: sum('calls'), mom: sum('mom'),
-             notVisited: rows.filter(function (x) { return x.held && !x.visits; }).length },
+             notVisited: rows.filter(function (x) { return x.held && !x.visits; }).length,
+             visitorsEver: (function () { var v = volVisitors_(person, { scope: 'coord', coord: who === person ? '' : who.email, from: from, to: to }); return { all: v.all, active: v.active, inactive: v.inactive }; })() },   // v9.27
     rows: rows
   };
 }
@@ -2555,6 +2560,49 @@ function coordDash_(person, f) {
 function momLives_(r) {
   var n = function (h) { var x = num_(get_(r, h)); return x === null ? 0 : x; };
   return n('Miracle of Mind students') + n('Miracle of Mind teachers') + n('Miracle of Mind others');
+}
+// v9.27: everyone who visited a school (visit form or A4 upload), present and past, Active or not.
+// f.scope 'main' (admin; optional taluk / hobli) or 'coord' (a coordinator's volunteers, any status; admins may pass f.coord; admin alone = everyone).
+function volVisitors_(person, f) {
+  f = f || {};
+  var main = f.scope === 'main';
+  var from = /^\d{4}-\d{2}-\d{2}$/.test(f.from || '') ? f.from : '', to = /^\d{4}-\d{2}-\d{2}$/.test(f.to || '') ? f.to : '';
+  var inRange = function (d) { return !(from || to) || (!!d && (!from || d >= from) && (!to || d <= to)); };
+  var dayIso = function (v) { var d = v instanceof Date ? v : dayOf_(v); return d && !isNaN(d.getTime()) ? ist_(d, 'yyyy-MM-dd') : ''; };
+  var vt = read_(tab_('Vol tab')).rows, info = {};
+  vt.forEach(function (r) {
+    var e = email_(get_(r, 'Login email'));
+    if (e && isMainRow_(vt, r)) info[e] = { name: clean_(get_(r, 'Name')) || e, status: String(clean_(get_(r, 'Status')) || ''), role: String(clean_(get_(r, 'Role')) || ''), coord: email_(get_(r, 'Coordinator')) };
+  });
+  var okVol = function () { return true; }, okSchool = function () { return true; };
+  if (main) {
+    var ids = {};
+    allSchools_().forEach(function (s) { if ((!f.taluk || s.taluk === f.taluk) && (!f.hobli || s.hobli === f.hobli)) ids[s.id] = true; });
+    okSchool = function (sid) { return !!ids[num_(sid)]; };
+  } else if (person.role !== 'Admin' || f.coord) {
+    var who = person.role === 'Admin' ? { role: 'Coordinator', email: email_(f.coord), name: '' } : person, mine = {};
+    volunteerList_(who).forEach(function (v) { mine[v.email] = true; });
+    okVol = function (e) { return !!mine[e]; };
+  }
+  var per = {}, add = function (e, sid, d, k) {
+    if (!e || !okVol(e) || !okSchool(sid) || !inRange(d)) return;
+    var p = per[e] = per[e] || { email: e, visits: 0, a4: 0, sch: {}, lastVisit: '' };
+    p[k]++; p.sch[String(num_(sid))] = true; if (d > p.lastVisit) p.lastVisit = d;
+  };
+  var vs = tab_('Visits');
+  if (vs) read_(vs).rows.forEach(function (r) { if (!/^y/i.test(String(clean_(get_(r, 'Deleted'))))) add(email_(get_(r, 'Volunteer')), get_(r, 'School ID'), dayIso(get_(r, 'Visit date')), 'visits'); });
+  var as = tab_('A4 uploads');
+  if (as) read_(as).rows.forEach(function (r) { add(email_(get_(r, 'Volunteer')), get_(r, 'School ID'), dayIso(get_(r, 'Visit date')) || dayIso(get_(r, 'Uploaded on')), 'a4'); });
+  var held = {};
+  allSchools_().forEach(function (s) { if (s.assignedTo) held[s.assignedTo] = (held[s.assignedTo] || 0) + 1; });
+  var rows = Object.keys(per).map(function (e) {
+    var p = per[e], i = info[e] || { name: e, status: '', role: '', coord: '' };
+    return { email: e, name: i.name, status: i.status || 'Not in the Vol tab', active: /^active$/i.test(i.status), role: i.role,
+             coordinatorName: i.coord ? (info[i.coord] || {}).name || i.coord : '', visits: p.visits, a4: p.a4,
+             schoolsVisited: Object.keys(p.sch).length, held: held[e] || 0, lastVisit: p.lastVisit };
+  });
+  rows.sort(function (a, b) { return (b.active - a.active) || (b.lastVisit || '').localeCompare(a.lastVisit || ''); });
+  return { rows: rows, all: rows.length, active: rows.filter(function (x) { return x.active; }).length, inactive: rows.filter(function (x) { return !x.active; }).length };
 }
 function dashList_(person, f) {
   need_(person, 'Coordinator');
@@ -2583,6 +2631,7 @@ function dashList_(person, f) {
   var sInfo = function (sid) { var s = byS(sid) || (function () { try { return schoolById_(sid); } catch (e) { return null; } })() || {};
     return { id: num_(sid), school: s.name || ('School ' + sid), udise: s.udise || '', place: [s.village, s.taluk].filter(String).join(' · '), heldBy: nm(s.assignedTo) }; };
   var kind = f.kind, rows = [];
+  if (kind === 'vols') { var vv = volVisitors_(person, f); return { kind: kind, rows: vv.rows.slice(0, 500), total: vv.all, active: vv.active, inactive: vv.inactive }; }   // v9.27
   if (kind === 'given') {
     Object.keys(schools).forEach(function (id) {
       var s = schools[id];
