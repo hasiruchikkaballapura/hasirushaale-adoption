@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-14 v9.28">
+<meta name="app-version" content="2026-12-15 v9.29">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -254,6 +254,51 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 .dot.hollow { background: transparent !important; border: 2px solid currentColor; }
 .leaflet-popup-content { font-size: 14px; line-height: 1.4; }
 /* ===== END P1.3 ===== */
+/* ===== START P1.4 How Hasiru Shaale works: header loop (v9.29) ===== */
+.fl-strip { display: flex; align-items: center; border: 1px solid var(--line); background: var(--surface-2); border-radius: 18px; padding: 4px 8px; flex: 0 1 auto; }
+.fl-step { display: flex; flex-direction: column; align-items: center; gap: 0; border: 0; background: none; border-radius: 12px; padding: 3px 5px; min-width: 56px; min-height: 44px; cursor: pointer; color: var(--ink); font: inherit; }
+.fl-step svg { width: 30px; height: 30px; }
+.fl-step span { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.fl-step[aria-expanded="true"] { background: var(--accent-soft); }
+.fl-step[aria-expanded="true"] span { color: var(--accent); }
+.fl-lane { width: 40px; height: 14px; flex: none; }
+@media (max-width: 760px) { .fl-strip { order: 3; flex: 1 1 100%; justify-content: space-between; margin-top: 4px; } .fl-lane { flex: 1; width: auto; min-width: 12px; } }
+@media (max-width: 420px) { .fl-step span { display: none; } .fl-step { min-width: 44px; } }
+.fl-box { max-width: 980px; margin: 12px auto 0; padding: 0 16px; }
+.fl-card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 14px 40px rgba(23,35,28,.14); padding: 18px; display: grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); gap: 22px; }
+@media (max-width: 860px) { .fl-card { grid-template-columns: minmax(0,1fr); } }
+@media (min-width: 861px) { .fl-card > section:first-child { position: sticky; top: 150px; align-self: start; } }
+.fl-card h2 { font-size: 26px; line-height: 1.1; margin: 0 0 4px; }
+.fl-loop { position: relative; aspect-ratio: 600 / 420; background: var(--surface-2); border-radius: 16px; }
+.fl-loop svg.fl-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fl-node { position: absolute; transform: translate(-50%,-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; border: 2px solid transparent; background: var(--surface); color: var(--ink); border-radius: 16px; padding: 6px 10px 4px; box-shadow: 0 4px 12px rgba(23,35,28,.12); min-width: 88px; cursor: pointer; font: inherit; }
+.fl-node svg { width: clamp(40px,7vw,60px); height: clamp(40px,7vw,60px); }
+.fl-node b { font-size: 14px; }
+.fl-node[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.fl-here { font-size: 12px; font-weight: 800; color: var(--accent-ink); background: var(--accent); border-radius: 999px; padding: 0 8px; position: absolute; top: -12px; white-space: nowrap; }
+@media (max-width: 600px) { .fl-node { min-width: 0; padding: 4px 6px 2px; border-radius: 12px; } .fl-node svg { width: 34px; height: 34px; } .fl-node b { font-size: 13px; } }
+.fl-ln { fill: none; stroke-width: 3; stroke-linecap: round; opacity: .3; transition: opacity .3s; }
+.fl-ln.on { opacity: 1; }
+.fl-out { stroke: var(--accent); } .fl-in { stroke: #c98a00; stroke-dasharray: 2 7; }
+.fl-key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.fl-key i { display: inline-block; width: 22px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.fl-close { float: right; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 12px; width: 44px; height: 44px; font-size: 18px; cursor: pointer; }
+.fl-leg { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+.fl-leg h3 { margin: 0 0 8px; font-size: 17px; }
+.fl-two { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+@media (max-width: 480px) { .fl-two { grid-template-columns: minmax(0,1fr); } }
+.fl-two h4 { margin: 0 0 4px; font-size: 14px; } .fl-two h4.o { color: var(--accent); } .fl-two h4.c { color: var(--warn); }
+.fl-two ul { margin: 0; padding-left: 18px; font-size: 15px; }
+.fl-note { background: var(--accent-soft); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; font-size: 15px; }
+.fl-con { border: 1px solid var(--line); border-radius: 14px; padding: 6px 14px; }
+.fl-con > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.fl-con small { display: block; color: var(--muted); font-size: 13px; }
+.fl-groups { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-bottom: 12px; }
+@media (max-width: 480px) { .fl-groups { grid-template-columns: minmax(0,1fr); } }
+.fl-grp { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; font-size: 14px; }
+.fl-grp.k3 { border: 2px solid var(--accent); }
+.fl-grp b { color: var(--accent); } .fl-grp p { margin: 4px 0 0; } .fl-grp small { color: var(--muted); font-size: 13px; }
+/* ===== END P1.4 ===== */
 </style>
 </head>
 <body>
@@ -263,11 +308,13 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
   <div class="top-in">
     <div class="top-row">
       <div><div class="brand">Hasiru Shaale · Phase 2</div><div class="title">School adoption</div></div>
+      <nav class="fl-strip" id="flstrip" aria-label="How Hasiru Shaale works"></nav>
       <div class="who"><div id="who-name"></div><button class="link" id="signout" type="button">Sign out</button></div>
     </div>
     <nav class="tabs" id="tabs" role="tablist"></nav>
   </div>
 </header>
+<div class="fl-box" id="flbox" hidden></div>
 <main class="main" id="main"><div class="signin-box"><div class="card">Loading…</div></div></main>
 <!-- ===== END P10.1 ===== -->
 
@@ -311,6 +358,7 @@ function warmSoon() {
 // The Google sign-in is used once; the app then keeps its own 30-day sign-in pass on this phone (v9.10).
 function showSignIn(message) {
   document.getElementById('top').hidden = true;
+  try { document.getElementById('flbox').hidden = true; } catch (e) { }
   setMain('<div class="signin-box"><div class="card">' +
     '<div class="brand">Hasiru Shaale · Phase 2</div><h2>School adoption</h2>' +
     '<p class="small">Sign in with the Google account of the email you gave in the volunteer sign-up form.</p>' +
@@ -368,6 +416,7 @@ function loadMe() {
     document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
     if (res.version && res.version !== pageVersion()) versionNotice(res.version);
     buildTabs();
+    flowInit(res.person);                            // v9.29: the loop in the header
     route();
   }).catch(function () { });
 }
@@ -3243,6 +3292,115 @@ document.getElementById('signout').addEventListener('click', function () { signO
   });
 })();
 /* ===== END P10.4 ===== */
+/* ===== START P10.5 How Hasiru Shaale works: header loop (v9.29) ===== */
+// Four pictures in the header (Ashram (SSB), Facilitator, Volunteer, School) with lights moving both ways.
+// Tapping one opens the loop with what goes out, what comes back, and whom to contact.
+// What each person sees depends on their role; POC names come from the Sheet tab "Flow POCs".
+var FL = {
+  icon: {
+    office: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 56h48" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M14 24 32 12l18 12z" fill="#2f6b45"/><rect x="14" y="24" width="36" height="32" rx="2" fill="#e7efe9" stroke="#2f6b45" stroke-width="2"/><g fill="#2f6b45"><rect x="19" y="29" width="6" height="7" rx="1"/><rect x="29" y="29" width="6" height="7" rx="1"/><rect x="39" y="29" width="6" height="7" rx="1"/><rect x="19" y="40" width="6" height="7" rx="1"/><rect x="39" y="40" width="6" height="7" rx="1"/></g><rect x="28" y="42" width="8" height="14" rx="1" fill="#c98a00"/></svg>',
+    fac: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="19" r="9" fill="#e0a77c"/><path d="M22 19c0-9 6-13 10-13s10 4 10 13c-2-5-6-7-10-7s-8 2-10 7z" fill="#3a2a22"/><circle cx="41" cy="11" r="4" fill="#3a2a22"/><path d="M19 58l5-24c1-4 4-6 8-6s7 2 8 6l5 24z" fill="#2f8f4e"/><path d="M26 31l6 7 6-7" fill="none" stroke="#e7efe9" stroke-width="2"/><rect x="40" y="38" width="10" height="13" rx="2" fill="#c98a00" transform="rotate(10 45 44)"/></svg>',
+    vol: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="18" r="9" fill="#c88b62"/><path d="M23 16c1-7 6-9 9-9s8 2 9 9c-3-3-6-4-9-4s-6 1-9 4z" fill="#2b2420"/><path d="M16 58c0-14 6-24 16-24s16 10 16 24z" fill="#1a5fb4"/><path d="M27 34l5 8 5-8" fill="#e7efe9"/><path d="M44 44c4-1 7 2 7 6" stroke="#2f6b45" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M47 38c2 2 5 2 6 0-1-3-4-4-6-3z" fill="#2f8f4e"/></svg>',
+    school: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 56h48" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M32 6v12" stroke="#2f6b45" stroke-width="2"/><path d="M32 6h10l-3 3 3 3H32z" fill="#c98a00"/><path d="M10 30 32 18l22 12z" fill="#b3261e"/><rect x="14" y="30" width="36" height="26" fill="#fff4dc" stroke="#8a5a00" stroke-width="2"/><rect x="28" y="40" width="8" height="16" fill="#8a5a00"/><g fill="#1a5fb4"><rect x="18" y="35" width="7" height="7"/><rect x="39" y="35" width="7" height="7"/></g><path d="M50 56c0-6 3-9 5-10 1 4-1 8-5 10z" fill="#2f8f4e"/></svg>'
+  },
+  name: { office: 'Ashram (SSB)', fac: 'Facilitator', vol: 'Volunteer', school: 'School' },
+  leg: {
+    of: { a: 'office', b: 'fac', t: 'Ashram (SSB) ⇄ Facilitator', out: ['ToolKit', 'Web app', 'Orientation', 'Capacity building', 'SOP', 'Assigning areas'], back: ['Data', 'Feedback', 'Experience sharing, suggestions', 'About volunteers'] },
+    fv: { a: 'fac', b: 'vol', t: 'Facilitator ⇄ Volunteer', out: ['Volunteer mobilisation', 'Orientation: event SOP, roles, web app, fuel & accounts', 'Capacity-building meetings, nurture', 'School allocation', 'ToolKit', 'Travel & accommodation'], back: ['Data', 'Feedback', 'Experience sharing', 'About the school'] },
+    vs: { a: 'vol', b: 'school', t: 'Volunteer ⇄ School', out: ['Event SOP', 'Web app', 'Travel', 'Ashram POC number for the school'], back: ['Data', 'Experience'], at: 'At the school: introduction event, data capture, sapling health awareness.' },
+    so: { a: 'school', b: 'office', t: 'School ⇄ Ashram (SSB)', out: ['Direct contact only when needed'], back: ['Calls to the Ashram POC (backup)'], at: 'The volunteer is the school’s contact. The Ashram POC number is the backup.' }
+  },
+  nodeLegs: { office: ['of', 'so'], fac: ['of', 'fv'], vol: ['fv', 'vs'], school: ['vs', 'so'] },
+  see: { admin: ['of', 'fv', 'vs', 'so'], coord: ['of', 'fv', 'vs', 'so'], vol: ['fv', 'vs', 'so'] },
+  here: { admin: '', coord: 'fac', vol: 'vol' },
+  lanes: [['of', 'M228 66 Q140 76 108 146', 'M142 152 Q166 108 230 102'], ['fv', 'M94 274 Q114 348 226 360', 'M230 330 Q160 324 130 274'], ['vs', 'M374 360 Q486 348 506 274', 'M470 274 Q440 324 370 330'], ['so', 'M492 146 Q460 76 372 66', 'M370 102 Q434 108 458 152']],
+  pos: { office: [50, 14], fac: [14, 50], vol: [50, 84], school: [86, 50] },
+  role: 'vol', node: '', data: null
+};
+function flowInit(person) {
+  FL.role = person.role === 'Admin' ? 'admin' : person.role === 'Coordinator' ? 'coord' : 'vol';
+  FL.node = ''; FL.data = null;
+  document.getElementById('flbox').hidden = true;
+  flowStrip();
+}
+function flowStrip() {
+  var ids = ['office', 'fac', 'vol', 'school'], box = document.getElementById('flbox');
+  document.getElementById('flstrip').innerHTML = ids.map(function (k, i) {
+    return '<button type="button" class="fl-step" data-flnode="' + k + '" aria-expanded="' + (!box.hidden && FL.node === k) + '" aria-controls="flbox">' + FL.icon[k] + '<span>' + FL.name[k] + '</span></button>' +
+      (i < 3 ? '<svg class="fl-lane" viewBox="0 0 44 14" preserveAspectRatio="none" aria-hidden="true"><defs><radialGradient id="flsg' + i + '"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#8ee0a8"/><stop offset="1" stop-color="#2f8f4e" stop-opacity="0"/></radialGradient><radialGradient id="flsa' + i + '"><stop offset="0" stop-color="#fff6c8"/><stop offset=".45" stop-color="#ffd84a"/><stop offset="1" stop-color="#ffd84a" stop-opacity="0"/></radialGradient></defs>' +
+        '<path id="flsp' + i + '" d="M3 4H41" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/><path d="M37 1l4 3-4 3" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>' +
+        '<path id="flsb' + i + '" d="M41 10H3" stroke="#c98a00" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2 4"/><path d="M7 7l-4 3 4 3" fill="none" stroke="#c98a00" stroke-width="2.2" stroke-linecap="round"/>' +
+        '<circle r="4" fill="url(#flsg' + i + ')"><animateMotion dur="1.6s" begin="' + (i * 0.5) + 's" repeatCount="indefinite"><mpath href="#flsp' + i + '"/></animateMotion></circle>' +
+        '<circle r="4" fill="url(#flsa' + i + ')"><animateMotion dur="2s" begin="' + (i * 0.4) + 's" repeatCount="indefinite"><mpath href="#flsb' + i + '"/></animateMotion></circle></svg>' : '');
+  }).join('');
+  flowCalm(document.getElementById('flstrip'));
+}
+function flowCalm(root) {
+  try { if (matchMedia('(prefers-reduced-motion: reduce)').matches) root.querySelectorAll('svg').forEach(function (s) { if (s.pauseAnimations) s.pauseAnimations(); }); } catch (e) { }
+}
+function flowOpen(node) {
+  var box = document.getElementById('flbox');
+  if (!box.hidden && FL.node === node) { flowClose(); return; }
+  FL.node = node; box.hidden = false;
+  flowDraw();
+  if (!FL.data) apiCall('flow').then(function (res) { if (res.ok) { FL.data = res.flow; if (!box.hidden) flowDetail(); } });
+  try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+}
+function flowClose() { document.getElementById('flbox').hidden = true; flowStrip(); }
+function flowDraw() {
+  var show = FL.see[FL.role], nl = FL.nodeLegs[FL.node];
+  var dot = function (id, g, d) { return '<circle r="7" fill="url(#' + g + ')"><animateMotion dur="' + d + 's" repeatCount="indefinite"><mpath href="#' + id + '"/></animateMotion></circle>'; };
+  var lanes = FL.lanes.map(function (l) {
+    var k = l[0], on = nl.indexOf(k) >= 0 && show.indexOf(k) >= 0 ? ' on' : '';
+    return '<path id="flo-' + k + '" class="fl-ln fl-out' + on + '" d="' + l[1] + '" marker-end="url(#flao)"/><path id="flc-' + k + '" class="fl-ln fl-in' + on + '" d="' + l[2] + '" marker-end="url(#flai)"/>' +
+      (show.indexOf(k) >= 0 ? dot('flo-' + k, 'flgg', 2.4) + dot('flc-' + k, 'flga', 3.2) : '');
+  }).join('');
+  var loop = '<svg class="fl-lines" viewBox="0 0 600 420" aria-hidden="true"><defs>' +
+    '<marker id="flao" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker>' +
+    '<marker id="flai" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c98a00"/></marker>' +
+    '<radialGradient id="flgg"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#8ee0a8"/><stop offset="1" stop-color="#2f8f4e" stop-opacity="0"/></radialGradient>' +
+    '<radialGradient id="flga"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#ffd84a"/><stop offset="1" stop-color="#c98a00" stop-opacity="0"/></radialGradient></defs>' + lanes + '</svg>' +
+    Object.keys(FL.pos).map(function (k) {
+      return '<button type="button" class="fl-node" data-flnode="' + k + '" aria-pressed="' + (k === FL.node) + '" style="left:' + FL.pos[k][0] + '%;top:' + FL.pos[k][1] + '%">' +
+        (FL.here[FL.role] === k ? '<span class="fl-here">You are here</span>' : '') + FL.icon[k] + '<b>' + FL.name[k] + '</b></button>';
+    }).join('');
+  document.getElementById('flbox').innerHTML = '<div class="fl-card"><section><button type="button" class="fl-close" id="flclose" aria-label="Close">✕</button>' +
+    '<h2>How Hasiru Shaale works</h2><p class="small" style="margin:0 0 12px">Tap a picture to see what goes out, what comes back, and whom to contact.</p>' +
+    '<div class="fl-loop" id="flloop">' + loop + '</div><div class="fl-key"><span><i style="background:var(--accent)"></i>Goes out</span><span><i style="background:#c98a00"></i>Comes back</span></div></section>' +
+    '<section id="fldetail"></section></div>';
+  flowCalm(document.getElementById('flbox'));
+  flowStrip();
+  flowDetail();
+}
+function flowDetail() {
+  var el = document.getElementById('fldetail'); if (!el) return;
+  var role = FL.role, node = FL.node, show = FL.see[role], d = FL.data;
+  var li = function (a) { return '<ul>' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; };
+  var h = '<div class="brand">' + (FL.here[role] === node ? 'You are here' : 'Step') + '</div><h2>' + esc(FL.name[node]) + '</h2>';
+  if (role === 'vol' && node === 'office') h += '<div class="fl-note">The Ashram (SSB) team supports you through your coordinator. For the school, the Ashram POC number is the backup contact.</div>';
+  if (role === 'admin' && node === 'office') {
+    h += d && d.groups ? '<div class="fl-groups">' + d.groups.map(function (g) {
+      return '<div class="fl-grp' + (/group 3/i.test(g.title) ? ' k3' : '') + '"><b>' + esc(g.title) + (/group 3/i.test(g.title) ? ' · talks to facilitators and volunteers' : '') + '</b>' +
+        g.items.map(function (x) { return '<p>' + esc(x.area) + '<br><small>' + esc(x.name || 'To be decided') + (x.phone ? ' · ' + esc(x.phone) : '') + '</small></p>'; }).join('') + '</div>';
+    }).join('') + '</div><p class="small" style="margin:-4px 0 12px">Names and numbers are in the Sheet tab “Flow POCs”.</p>' : '<p class="small">Loading the POCs…</p>';
+  }
+  h += FL.nodeLegs[node].filter(function (k) { return show.indexOf(k) >= 0; }).map(function (k) {
+    var L = FL.leg[k];
+    return '<div class="fl-leg"><h3>' + esc(L.t) + '</h3><div class="fl-two"><div><h4 class="o">Goes out: ' + esc(FL.name[L.a]) + ' → ' + esc(FL.name[L.b]) + '</h4>' + li(L.out) + '</div>' +
+      '<div><h4 class="c">Comes back: ' + esc(FL.name[L.b]) + ' → ' + esc(FL.name[L.a]) + '</h4>' + li(L.back) + '</div></div>' + (L.at ? '<p style="margin:8px 0 0;font-size:15px">' + esc(L.at) + '</p>' : '') + '</div>';
+  }).join('');
+  h += '<div class="fl-con"><h3 style="margin:8px 0 2px;font-size:16px">Whom to contact</h3>' + (d ? d.contacts.map(function (c) {
+    var tel = String(c.phone || '').replace(/[^\d+]/g, '');
+    return '<div><span>' + esc(c.label) + '<small>' + esc(c.name || 'To be decided') + (c.phone ? ' · ' + esc(c.phone) : '') + '</small></span>' + (tel.length >= 8 ? '<a class="btn" href="tel:' + esc(tel) + '">Call</a>' : '') + '</div>';
+  }).join('') : '<p class="small">Loading…</p>') + '</div>';
+  el.innerHTML = h;
+}
+document.addEventListener('click', function (e) {
+  var n = e.target.closest ? e.target.closest('[data-flnode]') : null;
+  if (n) { if (n.classList.contains('fl-node')) { FL.node = n.dataset.flnode; flowDraw(); } else flowOpen(n.dataset.flnode); return; }
+  if (e.target.closest && e.target.closest('#flclose')) flowClose();
+});
+/* ===== END P10.5 ===== */
 </script>
 </body>
 </html>

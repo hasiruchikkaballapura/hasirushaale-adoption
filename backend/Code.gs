@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-14 v9.28';
+var APP_VERSION = '2026-12-15 v9.29';
 // ===== END 0.0 =====
 
 
@@ -1228,6 +1228,69 @@ function refreshVolTab() {
   }
 }
 // ===== END 40.1 =====
+
+// ===== START 40.5 How Hasiru Shaale works: POCs for the header loop (v9.29) =====
+// The tab "Flow POCs" holds the Ashram (SSB) areas, their groups and who looks after each one.
+// The team changes names and phone numbers there; the app shows them within a few minutes, no new version.
+// A blank name shows as "To be decided". The tab is made with these rows the first time it is needed.
+var FLOW_HEAD = ['Key', 'Group', 'Area', 'POC name', 'Phone', 'Note'];
+var FLOW_ROWS = [
+  ['structure', 'Group 1', 'Structure & process', '', '', ''],
+  ['pr', 'Group 1', 'PR · Ashram POC for schools', '', '', 'Volunteers give this number to the school as the backup contact'],
+  ['meetings', 'Group 1', 'Meetings', '', '', ''],
+  ['webapp', 'Group 2', 'Web app', 'Ranganatha R', '', ''],
+  ['toolkit', 'Group 2', 'ToolKit', 'Prasanna', '', ''],
+  ['data', 'Group 2', 'Data & information', 'Vijay', '', ''],
+  ['clusters', 'Group 2', 'Clusters & areas', '', '', ''],
+  ['mobilisation', 'Group 3', 'Volunteer mobilisation', '', '', 'Talks to facilitators and volunteers'],
+  ['capacity', 'Group 3', 'Orientation & capacity building', '', '', 'Talks to facilitators and volunteers'],
+  ['travel', 'Group 4', 'Travel, boarding & accounts', '', '', '']
+];
+function flowTab_() {
+  var sh = tab_('Flow POCs');
+  if (!sh) {
+    sh = book_().insertSheet('Flow POCs');
+    sh.getRange(1, 1, FLOW_ROWS.length + 1, FLOW_HEAD.length).setValues([FLOW_HEAD].concat(FLOW_ROWS));
+    try { sh.setFrozenRows(1); sh.getRange(1, 1, 1, FLOW_HEAD.length).setFontWeight('bold'); } catch (e) { }
+    fresh_();
+  }
+  return sh;
+}
+function flowInfo_(person) {
+  var rows = read_(flowTab_()).rows.map(function (r) {
+    return { key: String(clean_(get_(r, 'Key')) || '').toLowerCase(), group: String(clean_(get_(r, 'Group')) || ''), area: String(clean_(get_(r, 'Area')) || ''),
+             name: String(clean_(get_(r, 'POC name')) || ''), phone: String(clean_(get_(r, 'Phone')) || ''), note: String(clean_(get_(r, 'Note')) || '') };
+  }).filter(function (x) { return x.area; });
+  var by = {}; rows.forEach(function (x) { if (x.key) by[x.key] = x; });
+  var pick = function (k, label) { var x = by[k] || { area: label, name: '', phone: '' }; return { label: label || x.area, name: x.name, phone: x.phone }; };
+  var role = person.role === 'Admin' ? 'admin' : person.role === 'Coordinator' ? 'coord' : 'vol';
+  var contacts;
+  if (role === 'vol') {
+    var c = { label: 'Your coordinator', name: '', phone: '' };
+    if (person.coordinator) {
+      var vt = read_(tab_('Vol tab')).rows, cr = mainRowOf_(vt, person.coordinator);
+      c.name = cr ? clean_(get_(cr, 'Name')) || person.coordinator : person.coordinator;
+      try {
+        var se = cr ? email_(get_(cr, 'Sign-up email')) || person.coordinator : person.coordinator;
+        read_(userTab_('TAB_SIGNUPS')).rows.forEach(function (r) { if (email_(get_(r, 'Email') || get_(r, 'Email address')) === se) c.phone = phoneOf_(r) || c.phone; });
+      } catch (e) { /* no phone */ }
+    }
+    contacts = [c, pick('pr', 'Ashram POC (for the school, backup)')];
+  } else {
+    contacts = [pick('mobilisation'), pick('capacity'), pick('pr', 'Ashram POC (for schools)')];
+  }
+  var out = { role: role, contacts: contacts };
+  if (role === 'admin') {
+    var groups = [], seen = {};
+    rows.forEach(function (x) {
+      if (!seen[x.group]) { seen[x.group] = { title: x.group, items: [] }; groups.push(seen[x.group]); }
+      seen[x.group].items.push({ area: x.area, name: x.name, phone: x.phone });
+    });
+    out.groups = groups;
+  }
+  return out;
+}
+// ===== END 40.5 =====
 
 // ===== START 40.3 Volunteer list tabs (v9.28) =====
 // Four tabs for the team (the app itself never reads them), rebuilt every 15 minutes with the Vol tab refresh:
@@ -3172,6 +3235,7 @@ function handle_(req) {
                              callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72 },
                  alertCount: person.role === 'Volunteer' ? 0 : alertTotal_(me_a = alerts_(person)),
                  counts: person.role === 'Volunteer' ? null : subCounts_(person, me_a) };
+      case 'flow':          return { ok: true, flow: flowInfo_(person) };   // v9.29
       case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: alertTotal_(ac), notWilling: ac.notWilling.length, counts: subCounts_(person, ac) };
       case 'toolkitAgree':  return toolkitAgree_(person);           // v9.22
       case 'requestSchools': return requestSchools_(person);        // v9.22
