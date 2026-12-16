@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-16 v9.32';
+var APP_VERSION = '2026-12-16 v9.33';
 // ===== END 0.0 =====
 
 
@@ -3289,7 +3289,9 @@ function handle_(req) {
       }) };
     }
     var res = READ_ACTIONS[action] ? routeCached_(person, req) : route_(person, req);
-    if (!READ_ACTIONS[action] && res && res.ok !== false) bumpData_();   // v9.30: something changed, so remembered answers are old
+    if (!READ_ACTIONS[action] && res && res.ok !== false && !NO_CHANGE_ACTIONS[action]) {   // v9.30: something changed, so remembered answers are old
+      if (MEDIA_ACTIONS[action]) bumpMedia_(); else bumpData_();   // v9.33: a photo/video only changes that school's page
+    }
     return res;
   } catch (err) {
     return { ok: false, error: String(err && err.message || err), needSignIn: !!(err && err.needSignIn), notRegistered: !!(err && err.notRegistered) };
@@ -3302,6 +3304,22 @@ var READ_ACTIONS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, schoo
 var CACHED_ACTIONS = { flow: 1, alertCount: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1, groups: 1, a4List: 1,
   corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
 var CACHE_ANSWER_SECONDS = 300;
+// v9.33: saves that only add a row to the Media tab (read only by the school page) bump a separate
+// media version, so all other remembered answers stay; opening an upload slot changes nothing.
+var MEDIA_ACTIONS = { saveMedia: 1, uploadDone: 1 };
+var NO_CHANGE_ACTIONS = { uploadStart: 1 };
+var MEDIA_READS = { school: 1 };
+var _dvm = null;
+function mediaVersion_() {
+  if (_dvm) return _dvm;
+  try { _dvm = CacheService.getScriptCache().get('dvm') || ''; } catch (e) { _dvm = ''; }
+  if (!_dvm) { _dvm = String(Date.now()); try { CacheService.getScriptCache().put('dvm', _dvm, 21600); } catch (e) { } }
+  return _dvm;
+}
+function bumpMedia_() {
+  _dvm = String(Date.now()) + Math.floor(Math.random() * 1000);
+  try { CacheService.getScriptCache().put('dvm', _dvm, 21600); } catch (e) { }
+}
 var _dv = null;
 function dataVersion_() {
   if (_dv) return _dv;
@@ -3317,7 +3335,7 @@ function routeCached_(person, req) {
   if (!CACHED_ACTIONS[req.action]) return route_(person, req);
   var parts = {}; Object.keys(req).sort().forEach(function (k) { if (k !== 'token' && k !== 'action') parts[k] = req[k]; });
   var raw = req.action + '|' + person.email + '|' + person.role + '|' + JSON.stringify(parts);
-  var key = cacheKey_('a' + dataVersion_()) + '_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw)).slice(0, 32);
+  var key = cacheKey_('a' + dataVersion_() + (MEDIA_READS[req.action] ? 'm' + mediaVersion_() : '')) + '_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw)).slice(0, 32);
   var hit = cacheGetBig_(key);
   if (hit) return hit;
   var res = route_(person, req);

@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-16 v9.32">
+<meta name="app-version" content="2026-12-16 v9.33">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -596,8 +596,13 @@ function preloadSoon() {
   if (APP.preDone || window.HS_NO_PRELOAD) return; APP.preDone = true;
   setTimeout(function () {
     var role = APP.me && APP.me.role, list = [];
-    if (role === 'Admin') list = [['alertCount'], ['dashboard', { filters: DASH }], ['coordDash', { filters: CDASH }], ['volunteers'], ['alerts']];
-    else if (role === 'Coordinator') list = [['alertCount'], ['volunteers'], ['coordDash', { filters: CDASH }], ['alerts']];
+    // v9.33: also the other tabs (Assignments, Corrections, A4 forms, Map), so their first opening is instant too
+    var hasMap = myTops().indexOf('map') >= 0;
+    if (role === 'Admin') list = [['alertCount'], ['dashboard', { filters: DASH }], ['coordDash', { filters: CDASH }], ['volunteers'], ['alerts'],
+      ['groups', { filters: withPref(GRP) }], ['corrections'], ['a4List']];
+    else if (role === 'Coordinator') list = [['alertCount'], ['volunteers'], ['coordDash', { filters: CDASH }], ['alerts'],
+      ['groups', { filters: withPref(GRP) }], ['corrections']];
+    if (hasMap && role !== 'Volunteer') list.push(['map']);
     else (APP.mySchools || []).slice(0, 5).forEach(function (x) { list.push(['school', { schoolId: x.id }]); });
     var next = function () {
       var it = list.shift(); if (!it || !APP.me) return;
