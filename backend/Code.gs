@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-15 v9.29';
+var APP_VERSION = '2026-12-16 v9.30';
 // ===== END 0.0 =====
 
 
@@ -1221,6 +1221,7 @@ function refreshVolTab() {
     }
     var mp = { set: 0 };
     try { touch_(); mp = applyMapping_(); } catch (e) { log_('refresh', 'Mapping tab not applied', String(e.message || e)); }   // v9.23
+    if (add.length || mp.set || mp.moved || mp.added || mp.roles) bumpData_();   // v9.30: new or moved volunteers: remembered answers are old
     try { touch_(); refreshVolLists_(); } catch (e) { log_('refresh', 'Volunteer list tabs not refreshed', String(e.message || e)); }   // v9.28
     return { added: add.length, mapped: mp.set, coordinatorsAdded: mp.added || 0 };
   } finally {
@@ -1340,8 +1341,14 @@ function refreshVolLists_() {
     var sh = tab_(t), isNew = !sh;
     if (isNew) sh = book_().insertSheet(t);
     var old = sh.getLastRow(), all = [VOL_LIST_HEAD].concat(rows);
+    // v9.30: the same content as the last write (and the tab still that long)? Then leave the tab alone.
+    // Rewritten anyway every 6 hours, so a hand edit in the written columns is put right by then.
+    var sig = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(all))).slice(0, 40), sigKey = 'vl_' + i;
+    var lastSig = ''; try { lastSig = CacheService.getScriptCache().get(sigKey) || ''; } catch (e) { }
+    if (!isNew && lastSig === sig && old >= all.length) { out.push(t + ': ' + rows.length + ' (no change)'); return; }
     while (all.length < old) all.push(VOL_LIST_HEAD.map(function () { return ''; }));
     sh.getRange(1, 1, all.length, all[0].length).setValues(all);
+    try { CacheService.getScriptCache().put(sigKey, sig, 21600); } catch (e) { }
     try {
       sh.setFrozenRows(1);
       sh.getRange(1, 1, 1, VOL_LIST_HEAD.length).setFontWeight('bold').setBackground('#d9d9d9').setWrap(true);
@@ -3223,25 +3230,71 @@ function handle_(req) {
     }
 
     var person = whoIs_(verifyToken_(req.token));
-
+    if (action === 'batch') {   // v9.30: several reads in one request (one start-up, Sheet tabs read once)
+      var calls = (req.calls || []).slice(0, 8);
+      return { ok: true, results: calls.map(function (c) {
+        c = c || {};
+        if (!READ_ACTIONS[c.action]) return { ok: false, error: 'Only reads can be grouped.' };
+        try { return routeCached_(person, c); } catch (e1) { return { ok: false, error: String(e1 && e1.message || e1) }; }
+      }) };
+    }
+    var res = READ_ACTIONS[action] ? routeCached_(person, req) : route_(person, req);
+    if (!READ_ACTIONS[action] && res && res.ok !== false) bumpData_();   // v9.30: something changed, so remembered answers are old
+    return res;
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err), needSignIn: !!(err && err.needSignIn), notRegistered: !!(err && err.notRegistered) };
+  }
+}
+// v9.30: requests that only read. Their answers are remembered for a few minutes (CACHE_ANSWER_SECONDS)
+// until anything is saved; every other action counts as a change.
+var READ_ACTIONS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1,
+  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+var CACHED_ACTIONS = { flow: 1, alertCount: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1, groups: 1, a4List: 1,
+  corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+var CACHE_ANSWER_SECONDS = 300;
+var _dv = null;
+function dataVersion_() {
+  if (_dv) return _dv;
+  try { _dv = CacheService.getScriptCache().get('dv') || ''; } catch (e) { _dv = ''; }
+  if (!_dv) { _dv = String(Date.now()); try { CacheService.getScriptCache().put('dv', _dv, 21600); } catch (e) { } }
+  return _dv;
+}
+function bumpData_() {
+  _dv = String(Date.now()) + Math.floor(Math.random() * 1000);
+  try { CacheService.getScriptCache().put('dv', _dv, 21600); } catch (e) { }
+}
+function routeCached_(person, req) {
+  if (!CACHED_ACTIONS[req.action]) return route_(person, req);
+  var parts = {}; Object.keys(req).sort().forEach(function (k) { if (k !== 'token' && k !== 'action') parts[k] = req[k]; });
+  var raw = req.action + '|' + person.email + '|' + person.role + '|' + JSON.stringify(parts);
+  var key = cacheKey_('a' + dataVersion_()) + '_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw)).slice(0, 32);
+  var hit = cacheGetBig_(key);
+  if (hit) return hit;
+  var res = route_(person, req);
+  if (res && res.ok !== false) cachePutBig_(key, res, CACHE_ANSWER_SECONDS);
+  return res;
+}
+function route_(person, req) {
+    var action = req.action || '';
     switch (action) {
       case 'me':
         var me_a = null, st = settings_(), mine = schoolsOf_(person.email);
+        if (person.role !== 'Volunteer') { var me_c = routeCached_(person, { action: 'alertCount' }); }
         return { ok: true, person: person, toolkit: toolkitOf_(person, mine.length), session: makeSession_(person.email), today: ist_(new Date(), 'yyyy-MM-dd'), clientId: prop_(PROP.OAUTH_CLIENT_ID), version: APP_VERSION,
                  schools: mine,
                  settings: { mapVolunteers: st.MAP_VOLUNTEERS, mapCoordinators: st.MAP_COORDINATORS,
                              visitFormVolunteers: st.VISIT_FORM_VOLUNTEERS, visitFormCoordinators: st.VISIT_FORM_COORDINATORS,
                              schoolsGuide: st.SCHOOLS_PER_VOLUNTEER_GUIDE, visitDueDays: num_(st.VISIT_DUE_DAYS) || 120,
                              callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72 },
-                 alertCount: person.role === 'Volunteer' ? 0 : alertTotal_(me_a = alerts_(person)),
-                 counts: person.role === 'Volunteer' ? null : subCounts_(person, me_a) };
+                 alertCount: person.role === 'Volunteer' ? 0 : me_c.alerts,
+                 counts: person.role === 'Volunteer' ? null : me_c.counts };
       case 'flow':          return { ok: true, flow: flowInfo_(person) };   // v9.29
       case 'alertCount':    need_(person, 'Coordinator'); var ac = alerts_(person); return { ok: true, alerts: alertTotal_(ac), notWilling: ac.notWilling.length, counts: subCounts_(person, ac) };
       case 'toolkitAgree':  return toolkitAgree_(person);           // v9.22
       case 'requestSchools': return requestSchools_(person);        // v9.22
       case 'requestDone':   return requestDone_(person, req);       // v9.22
       case 'oriented':      return oriented_(person, req);          // v9.23
-      case 'warm':          allSchools_(); return { ok: true };   // fills the short-term memory after a save
+      case 'warm':          allSchools_(); if (person.role !== 'Volunteer') routeCached_(person, { action: 'alertCount' }); return { ok: true };   // fills the short-term memory after a save
       case 'mySchools':     var ms = schoolsOf_(person.email); return { ok: true, schools: ms, toolkit: toolkitOf_(person, ms.length) };
       case 'school':        return { ok: true, school: schoolPage_(person, req.schoolId) };
       case 'saveCall':      return saveCall_(person, req);
@@ -3288,8 +3341,5 @@ function handle_(req) {
         return { ok: true, added: r.added, note: r.note || '' };
     }
     return { ok: false, error: 'Unknown action: ' + action };
-  } catch (err) {
-    return { ok: false, error: String(err && err.message || err), needSignIn: !!(err && err.needSignIn), notRegistered: !!(err && err.notRegistered) };
-  }
 }
 // ===== END 99.3 =====

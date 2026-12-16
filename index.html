@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-15 v9.29">
+<meta name="app-version" content="2026-12-16 v9.30">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -330,18 +330,54 @@ var CONFIG = {
 
 /* ===== START P3.1 Call Code.gs ===== */
 // Every request goes to the /exec link in P2.1, with the sign-in token added.
+// v9.30: reads asked for at the same moment travel together in one request ("batch"),
+// and a request that fails because Google is busy is tried again quietly (twice, after 1.5 s and 3 s).
+var READS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1,
+  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+var BUSY_RE = /too many|simultaneous|service invoked|try again later|rate limit|exceeded maximum execution|server error|busy/i;
 function apiCall(action, data) {
-  var req = Object.assign({ action: action, token: APP.token || '' }, data || {});
+  if (READS[action] && action !== 'me' && action !== 'warm') {
+    return new Promise(function (resolve) {
+      APP.q = APP.q || [];
+      APP.q.push({ req: Object.assign({ action: action }, data || {}), resolve: resolve });
+      clearTimeout(APP.qT);
+      APP.qT = setTimeout(flushReads, 30);
+    });
+  }
+  return apiSend(Object.assign({ action: action }, data || {}), !!READS[action]);
+}
+function flushReads() {
+  var q = APP.q || []; APP.q = [];
+  if (!q.length) return;
+  if (q.length === 1) { apiSend(q[0].req, true).then(q[0].resolve); return; }
+  apiSend({ action: 'batch', calls: q.map(function (x) { return x.req; }) }, true).then(function (res) {
+    if (res && res.ok && res.results) q.forEach(function (x, i) { x.resolve(res.results[i] || { ok: false, error: 'No answer.' }); });
+    else q.forEach(function (x) { x.resolve(res); });
+  });
+}
+// Sends one request. try 0, 1, 2: a "Google is busy" answer is tried again for everything;
+// a lost connection is tried again only for reads (a save might already have gone through).
+function apiSend(body, isRead, tryNo) {
+  tryNo = tryNo || 0;
+  var again = function () { return new Promise(function (ok) { setTimeout(ok, 1500 * (tryNo + 1)); }).then(function () { return apiSend(body, isRead, tryNo + 1); }); };
+  var req = Object.assign({ token: APP.token || '' }, body);
   return fetch(CONFIG.EXEC_URL, {
     method: 'POST', redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // plain text, so the browser sends it straight away
     body: JSON.stringify(req)
-  }).then(function (r) { return r.json(); })
-    .then(function (res) {
+  }).then(function (r) {
+    return r.text().then(function (t) {
+      try { return JSON.parse(t); } catch (e) {   // Google's own error page instead of our answer
+        return { ok: false, busy: isRead || /too many|simultaneous|invoked too many/i.test(t), error: 'The server is busy. Please try again in a moment.' };
+      }
+    });
+  }).then(function (res) {
       // signed out: show the sign-in page and stop here (the screen that asked waits for ever)
       if (res && res.needSignIn) { signOut(res.error); return new Promise(function () { }); }
+      if (res && !res.ok && (res.busy || (isRead && BUSY_RE.test(res.error || ''))) && tryNo < 2) return again();
       return res;
     }, function () {
+      if (isRead && tryNo < 2) return again();
       return { ok: false, error: 'Could not reach the server. Check the internet and try again.' };
     });
 }
@@ -1903,6 +1939,7 @@ function screenDashboard() {
   setMain(subTabs() + '<div id="alertsbox"></div><h2>Dashboard</h2><div id="dash"><p class="small">Loading…</p></div>');
   wireSubTabs();
   alertsBanner('alertsbox');
+  APP.cdPre = { key: JSON.stringify(CDASH), p: apiCall('coordDash', { filters: CDASH }) };   // v9.30: asked together with the dashboard (one request)
   loadDashboard();
 }
 function loadDashboard() {
@@ -1989,7 +2026,8 @@ function coordDashBlock(boxId) {
   var box = document.getElementById(boxId);
   if (!box) return;
   box.innerHTML = '<p class="small">Loading…</p>';
-  apiCall('coordDash', { filters: CDASH }).then(function (res) {
+  var pre = APP.cdPre && APP.cdPre.key === JSON.stringify(CDASH) ? APP.cdPre.p : null; APP.cdPre = null;
+  (pre || apiCall('coordDash', { filters: CDASH })).then(function (res) {
     box = document.getElementById(boxId);
     if (!box) return;
     if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
