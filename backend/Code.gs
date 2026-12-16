@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-16 v9.31';
+var APP_VERSION = '2026-12-16 v9.32';
 // ===== END 0.0 =====
 
 
@@ -2553,6 +2553,56 @@ function saveMedia_(person, req) {
 }
 // ===== END 75.1 =====
 
+// ===== START 75.3 Big files straight to Drive (v9.32) =====
+// The phone asks here for an upload slot; this checks the person may upload for that school and opens a
+// Drive "resumable upload" for the file (in the media folder, with the usual name). The phone then sends
+// the file to that slot in pieces (it can continue after a lost signal). The department account's key
+// never goes to the phone: the slot address works for this one file only. When the phone says it is
+// finished, uploadDone_ checks the file and writes the Media row as before.
+var UPLOAD_MAX_MB = 100;
+var UPLOAD_ORIGIN = 'https://hasiruchikkaballapura.github.io';
+function mediaKind_(type) { return /^image/.test(type) ? 'Photo' : /^audio/.test(type) ? 'Audio' : /^video/.test(type) ? 'Video' : 'File'; }
+function ticketMake_(o) { var b = Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, ''); return b + '.' + sessionSign_(b); }
+function ticketRead_(t) {
+  var parts = String(t || '').split('.');
+  if (parts.length !== 2 || sessionSign_(parts[0]) !== parts[1]) throw new Error('This upload cannot be finished. Please upload the file again.');
+  var o = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0] + '==='.slice((parts[0].length + 3) % 4))).getDataAsString());
+  if (!(o.exp > Date.now())) throw new Error('This upload took too long. Please upload the file again.');
+  return o;
+}
+function uploadStart_(person, req) {
+  var s = openSchool_(person, req.schoolId);
+  var size = Number(req.size) || 0;
+  if (!size) throw new Error('Choose a file.');
+  if (size > UPLOAD_MAX_MB * 1024 * 1024) throw new Error('The file is larger than ' + UPLOAD_MAX_MB + ' MB. Please send a shorter video.');
+  var type = String(req.type || 'application/octet-stream'), kind = mediaKind_(type);
+  var ext = (String(req.name || '').match(/\.[A-Za-z0-9]{2,5}$/) || [kind === 'Photo' ? '.jpg' : ''])[0];
+  var name = 'Media_' + s.id + '_' + s.udise + '_' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd_HHmmss') + '_' + kind + ext;
+  var desc = kind + ' for school ' + s.id + ' ' + s.name + ', by ' + person.email + (req.explanation ? ': ' + String(req.explanation).slice(0, 500) : '');
+  var resp = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name', {
+    method: 'post', contentType: 'application/json; charset=UTF-8', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'X-Upload-Content-Type': type, 'X-Upload-Content-Length': String(size), Origin: UPLOAD_ORIGIN },
+    payload: JSON.stringify({ name: name, parents: [folder_(PROP.FOLDER_MEDIA).getId()], description: desc })
+  });
+  var h = resp.getHeaders() || {}, url = h.Location || h.location || '';
+  if (resp.getResponseCode() !== 200 || !url) throw new Error('Drive did not open the upload (' + resp.getResponseCode() + '). Please try again.');
+  return { ok: true, uploadUrl: url, name: name, kind: kind, ticket: ticketMake_({ sid: s.id, name: name, kind: kind, email: person.email, exp: Date.now() + 6 * 3600000 }) };
+}
+function uploadDone_(person, req) {
+  var t = ticketRead_(req.ticket);
+  if (t.email !== person.email || String(t.sid) !== String(req.schoolId)) throw new Error('This upload belongs to someone else.');
+  var file = DriveApp.getFileById(String(req.fileId || ''));
+  if (file.getName() !== t.name) throw new Error('The uploaded file does not match. Please upload it again.');
+  var s = openSchool_(person, t.sid), link = file.getUrl(), expl = String(req.explanation || '').slice(0, 1000);
+  append_(tab_('Media'), [{
+    'Media ID': 'M-' + stamp_() + '-' + s.id, 'School ID': s.id, 'Date': now_(),
+    'File name': t.name, 'Kind': t.kind, 'File link': link, 'Explanation': expl, 'By': person.email
+  }]);
+  log_(person.email, 'Media saved', 'School ' + s.id + ' ' + t.kind + ' (direct upload)');
+  return { ok: true, item: { date: ist_(new Date(), 'd MMM yyyy'), kind: t.kind, link: link, explanation: expl, by: person.email } };
+}
+// ===== END 75.3 =====
+
 // ===== START 75.2 Media of one school =====
 function mediaOf_(schoolId) {
   var sh = tab_('Media');
@@ -3324,6 +3374,8 @@ function route_(person, req) {
       case 'alertDone':     return alertDone_(person, req);
       case 'setNotWilling': return setNotWilling_(person, req);
       case 'saveMedia':     return saveMedia_(person, req);
+      case 'uploadStart':   return uploadStart_(person, req);   // v9.32
+      case 'uploadDone':    return uploadDone_(person, req);    // v9.32
       case 'dashList':      return Object.assign({ ok: true }, dashList_(person, req.filters));   // v9.25
       case 'a4Done':        return Object.assign({ ok: true }, a4Done_(person, req));             // v9.25
       case 'coordDash':     return Object.assign({ ok: true }, coordDash_(person, req.filters));   // v9.24

@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-16 v9.31">
+<meta name="app-version" content="2026-12-16 v9.32">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -306,6 +306,11 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 .savebar.bad { border-color: #b3261e; }
 .savebar .btn { min-height: 40px; }
 /* ===== END P1.5 ===== */
+/* ===== START P1.6 Upload bar (v9.32) ===== */
+.upbar { position: fixed; left: 12px; bottom: 12px; z-index: 62; width: min(92vw, 380px); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 14px; display: grid; gap: 10px; }
+.up-track { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+.up-track i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+/* ===== END P1.6 ===== */
 </style>
 </head>
 <body>
@@ -1318,7 +1323,7 @@ function openUpdate(field, noScroll) {
 
 /* ===== START P5.8 Media (photos, audio, video) ===== */
 function mediaBox(s) {
-  var h = '<h3>🎞 ' + WORDS.mediaTitle + '</h3><p class="small">Share a photo, a voice note or a short video from the school (up to 25 MB).</p>' +
+  var h = '<h3>🎞 ' + WORDS.mediaTitle + '</h3><p class="small">Share a photo, a voice note or a short video from the school (up to 100 MB). It uploads in the background, so you can keep using the app.</p>' +
     '<label class="btn">➕ Add photo, audio or video<input type="file" id="mfile" accept="image/*,audio/*,video/*" hidden></label>' +
     '<div id="mpick" hidden><div class="small" id="mname" style="margin-top:8px"></div>' +
     '<label class="f" style="margin-top:6px">What is it? (optional)<input type="text" id="mexpl" placeholder="For example: students watering the saplings"></label>' +
@@ -1332,20 +1337,28 @@ function mediaBox(s) {
   return h;
 }
 function wireMedia() {
-  var s = APP.school, input = document.getElementById('mfile'), picked = null;
+  var s = APP.school, input = document.getElementById('mfile'), picked = null, raw = null;
   input.addEventListener('change', function () {
     var f = input.files && input.files[0];
     if (!f) return;
-    if (f.size > 25 * 1024 * 1024 && !/^image\//.test(f.type)) { toast('The file is larger than 25 MB. Please send a shorter video.'); return; }
+    if (f.size > UP_MAX && !/^image\//.test(f.type)) { toast('The file is larger than 100 MB. Please send a shorter video.'); return; }
     document.getElementById('mpick').hidden = false;
-    document.getElementById('mname').textContent = 'Preparing ' + f.name + '…';
-    shrinkFile(f).then(function (x) { picked = x; document.getElementById('mname').textContent = f.name + ' is ready.'; });
+    picked = null; raw = null;
+    if (/^image\//.test(f.type)) {   // photos are made smaller on the phone first, as before
+      document.getElementById('mname').textContent = 'Preparing ' + f.name + '…';
+      shrinkFile(f).then(function (x) { picked = x; document.getElementById('mname').textContent = f.name + ' is ready.'; });
+    } else { raw = f; document.getElementById('mname').textContent = f.name + ' (' + mb(f.size) + ') is ready.'; }
   });
   document.getElementById('msend').addEventListener('click', function () {
-    var btn = this;
+    var expl = document.getElementById('mexpl').value;
+    if (raw) {   // v9.32: videos, audio and files go in the background, straight to Drive
+      uploadQueue({ schoolId: s.id, schoolName: s.name, file: raw, explanation: expl });
+      redraw(['mediabox'], true);
+      return;
+    }
     if (!picked) return;
-    btn.disabled = true; btn.textContent = 'Uploading…';
-    apiCall('saveMedia', { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: document.getElementById('mexpl').value }).then(function (res) {
+    var btn = this; btn.disabled = true; btn.textContent = 'Uploading…';
+    apiCall('saveMedia', { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: expl }).then(function (res) {
       btn.disabled = false; btn.textContent = 'Upload';
       if (!res.ok) { document.getElementById('mmsg').innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
       s.media = s.media || [];
@@ -1354,7 +1367,132 @@ function wireMedia() {
     });
   });
 }
+function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
 /* ===== END P5.8 ===== */
+
+
+/* ===== START P5.10 Uploads in the background (v9.32) ===== */
+// A video, voice note or file goes to Drive in pieces of 8 MB while the person keeps using the app
+// ("Uploading video… 40%"). If the signal drops, it waits and continues from the last piece Drive has.
+// The server only opens the upload slot (uploadStart) and records the file at the end (uploadDone).
+// If the browser cannot reach Drive directly, files up to 25 MB go the old way (through the server).
+var UP_MAX = 100 * 1024 * 1024, UP_PIECE = 8 * 1024 * 1024, UP_OLD_MAX = 25 * 1024 * 1024;   // APP.ups: see P10
+function uploadQueue(job) {
+  job.state = 'waiting'; job.done = 0; job.tries = 0;
+  APP.ups.push(job); upBar(); upNext();
+}
+function upNext() {
+  if (APP.ups.some(function (j) { return j.state === 'sending'; })) return;
+  var j = APP.ups.filter(function (x) { return x.state === 'waiting'; })[0];
+  if (!j) return;
+  j.state = 'sending'; upBar();
+  var go = APP.upDirectOff ? upOld(j) : upDirect(j);
+  go.then(function (res) {
+    if (res && res.ok) {
+      j.state = 'done'; upBar();
+      if (APP.school && String(APP.school.id) === String(j.schoolId)) { APP.school.media = APP.school.media || []; if (res.item) APP.school.media.unshift(res.item); redraw(['mediabox'], true); }
+      saveBar((res.item && res.item.kind || 'File') + ' uploaded ✓ ' + j.file.name, '', 3500);
+      APP.ups = APP.ups.filter(function (x) { return x !== j; });
+    } else {
+      j.state = 'failed'; j.error = (res && res.error) || 'The upload stopped.'; upBar();
+    }
+    upNext();
+  });
+}
+function upStart(j) {
+  return apiCall('uploadStart', { schoolId: j.schoolId, name: j.file.name, type: j.file.type || 'application/octet-stream', size: j.file.size, explanation: j.explanation });
+}
+function upDirect(j) {
+  var begin = j.slot ? Promise.resolve(j.slot) : upStart(j).then(function (r) { if (r.ok) j.slot = r; return r; });
+  return begin.then(function (r) {
+    if (!r.ok) return r;
+    return upPieces(j).then(function (fileId) {
+      return apiCall('uploadDone', { schoolId: j.schoolId, fileId: fileId, ticket: j.slot.ticket, explanation: j.explanation });
+    }, function (err) {
+      if (err === 'cors' && !j.reached) {   // Drive cannot be reached straight from this browser: use the old way
+        if (navigator.onLine === false) return { ok: false, error: 'No internet just now. Tap Try again when the signal is back.' };
+        APP.upDirectOff = true; j.slot = null;
+        return upOld(j);
+      }
+      return { ok: false, error: err === 'cors' ? 'The connection was lost.' : String(err) };
+    });
+  });
+}
+// Sends the pieces from j.done on. Resolves with Drive's file id; rejects with 'cors' (no answer at all) or a message.
+function upPieces(j) {
+  return new Promise(function (resolve, reject) {
+    var size = j.file.size;
+    var send = function () {
+      var end = Math.min(j.done + UP_PIECE, size), x = new XMLHttpRequest();
+      x.open('PUT', j.slot.uploadUrl, true);
+      x.setRequestHeader('Content-Range', 'bytes ' + j.done + '-' + (end - 1) + '/' + size);
+      x.upload.onprogress = function (e) { j.now = j.done + (e.loaded || 0); upBar(); };
+      x.onload = function () {
+        j.reached = true;
+        if (x.status === 308) { var m = /bytes=0-(\d+)/.exec(x.getResponseHeader('Range') || ''); j.done = m ? Number(m[1]) + 1 : end; j.now = j.done; j.tries = 0; upBar(); send(); return; }
+        if (x.status === 200 || x.status === 201) { try { resolve(JSON.parse(x.responseText).id); } catch (e) { reject('Drive did not say the file is saved.'); } return; }
+        if (x.status >= 500 && j.tries++ < 5) { setTimeout(check, 3000 * j.tries); return; }
+        reject('Drive refused the upload (' + x.status + ').');
+      };
+      x.onerror = function () {   // no answer: a dropped signal, or this browser may not talk to Drive (checked next)
+        if (j.tries++ < 6) { setTimeout(check, j.reached ? 3000 * j.tries : 300); return; }
+        reject('cors');
+      };
+      x.send(j.file.slice(j.done, end));
+    };
+    var check = function () {   // after a dropped signal: ask Drive how much it already has
+      var x = new XMLHttpRequest();
+      x.open('PUT', j.slot.uploadUrl, true);
+      x.setRequestHeader('Content-Range', 'bytes */' + size);
+      x.onload = function () {
+        j.reached = true;
+        if (x.status === 308) { var m = /bytes=0-(\d+)/.exec(x.getResponseHeader('Range') || ''); j.done = m ? Number(m[1]) + 1 : 0; send(); return; }
+        if (x.status === 200 || x.status === 201) { try { resolve(JSON.parse(x.responseText).id); } catch (e) { reject('Drive did not say the file is saved.'); } return; }
+        reject('Drive refused the upload (' + x.status + ').');
+      };
+      x.onerror = function () { if (!j.reached) { reject('cors'); return; } if (j.tries++ < 6) setTimeout(check, 3000 * j.tries); else reject('The connection was lost. Tap Try again when the signal is back.'); };
+      x.send();
+    };
+    send();
+  });
+}
+// The old way (through the server, up to 25 MB), with progress.
+function upOld(j) {
+  if (j.file.size > UP_OLD_MAX) return Promise.resolve({ ok: false, error: 'This phone could not send the file straight to Drive, and through the server the limit is 25 MB. Please send a shorter video.' });
+  return new Promise(function (resolve) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      var x = new XMLHttpRequest();
+      x.open('POST', CONFIG.EXEC_URL, true);
+      x.setRequestHeader('Content-Type', 'text/plain;charset=utf-8');
+      x.upload.onprogress = function (e) { j.now = Math.round((e.loaded / (e.total || 1)) * j.file.size); upBar(); };
+      x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { resolve({ ok: false, error: 'The server is busy. Please try again.' }); } };
+      x.onerror = function () { resolve({ ok: false, error: 'The connection was lost.' }); };
+      x.send(JSON.stringify({ action: 'saveMedia', token: APP.token, schoolId: j.schoolId, data: fr.result, type: j.file.type, name: j.file.name, explanation: j.explanation }));
+    };
+    fr.onerror = function () { resolve({ ok: false, error: 'Could not read the file.' }); };
+    fr.readAsDataURL(j.file);
+  });
+}
+function upBar() {
+  var el = document.getElementById('upbar'), list = APP.ups.filter(function (j) { return j.state !== 'done'; });
+  if (!list.length) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'upbar'; el.className = 'upbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.innerHTML = list.map(function (j, i) {
+    var pct = Math.min(100, Math.round(((j.now || j.done || 0) / (j.file.size || 1)) * 100));
+    var what = /^video/.test(j.file.type) ? 'video' : /^audio/.test(j.file.type) ? 'voice note' : 'file';
+    var line = j.state === 'failed' ? 'Upload stopped: ' + esc(j.error) : j.state === 'waiting' ? 'Waiting to upload ' + what + '…' : 'Uploading ' + what + '… ' + pct + '%';
+    return '<div class="up-row"><div class="small"><b>' + esc(j.file.name) + '</b> · ' + esc(j.schoolName || '') + '</div><div>' + line + '</div>' +
+      (j.state === 'sending' ? '<div class="up-track"><i style="width:' + pct + '%"></i></div>' : '') +
+      (j.state === 'failed' ? '<button class="btn primary sm" type="button" data-upretry="' + i + '">Try again</button> <button class="btn sm" type="button" data-updrop="' + i + '">Remove</button>' : '') + '</div>';
+  }).join('');
+  Array.prototype.forEach.call(el.querySelectorAll('[data-upretry]'), function (b) { b.addEventListener('click', function () { var j = list[Number(b.dataset.upretry)]; j.state = 'waiting'; j.tries = 0; upBar(); upNext(); }); });
+  Array.prototype.forEach.call(el.querySelectorAll('[data-updrop]'), function (b) { b.addEventListener('click', function () { var j = list[Number(b.dataset.updrop)]; APP.ups = APP.ups.filter(function (x) { return x !== j; }); upBar(); }); });
+}
+window.addEventListener('beforeunload', function (e) {
+  if (APP.ups && APP.ups.some(function (j) { return j.state === 'sending' || j.state === 'waiting'; })) { e.preventDefault(); e.returnValue = ''; }
+});
+/* ===== END P5.10 ===== */
 
 /* ===== START P5.9 Coordinator/admin box on the school page ===== */
 // Shown to the admin, and to a coordinator on the schools of their volunteers.
@@ -3317,7 +3455,7 @@ var FAQS = [
   ] },
   { for: 'Volunteers', title: 'Correcting school details, photos and videos', items: [
     ['The school\'s phone number or HM name is wrong. How do I fix it?', 'Open the school and tap <b>Something wrong? Update details</b>. Write the correct value and save. Your coordinator checks it before it changes. Until then, the old value stays and the new one shows under it as <b>Proposed</b>.'],
-    ['Can I share more photos, audio or videos of the school?', 'Yes. Use <b>Photos, audio and video</b> on the school\'s page. Each file can be up to 25 MB. Short videos work best.']
+    ['Can I share more photos, audio or videos of the school?', 'Yes. Use <b>Photos, audio and video</b> on the school\'s page. Each file can be up to 100 MB. It uploads in the background with a progress bar; if the signal drops, it continues where it stopped.']
   ] },
   { for: 'Coordinators', title: 'Who to give special schools to', items: [
     ['A school says "Not interested in Phase 1". What do I do?', 'Give it to a <b>core volunteer</b>. They can gauge the school\'s willingness in Phase 2. The school page and the Give button remind you of this.'],
@@ -3463,7 +3601,7 @@ window.addEventListener('hashchange', route);
 /* ===== END P10.2 ===== */
 
 /* ===== START P10.3 Small helpers ===== */
-var APP = { mem: {}, busyN: 0, token: '', clientId: '', me: null, settings: {}, vols: [], volsT: 0, school: null, a4files: [], preSchools: null, mySchools: null, pages: {}, openVol: '', backHash: '',
+var APP = { mem: {}, busyN: 0, ups: [], token: '', clientId: '', me: null, settings: {}, vols: [], volsT: 0, school: null, a4files: [], preSchools: null, mySchools: null, pages: {}, openVol: '', backHash: '',
             where: { top: '', sub: '' }, picked: {}, office: null, editVisit: null, visitPhotos: [], giveTo: '', usePref: false, people: [], points: [], map: null,
             grpRes: null, findRes: null, corr: null };
 function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
