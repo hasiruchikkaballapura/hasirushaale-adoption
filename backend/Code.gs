@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-16 v9.30';
+var APP_VERSION = '2026-12-16 v9.31';
 // ===== END 0.0 =====
 
 

@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-16 v9.30">
+<meta name="app-version" content="2026-12-16 v9.31">
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -299,6 +299,13 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 .fl-grp.k3 { border: 2px solid var(--accent); }
 .fl-grp b { color: var(--accent); } .fl-grp p { margin: 4px 0 0; } .fl-grp small { color: var(--muted); font-size: 13px; }
 /* ===== END P1.4 ===== */
+/* ===== START P1.5 Updating mark and background saves (v9.31) ===== */
+.updmark { position: fixed; right: 12px; bottom: 12px; z-index: 60; background: var(--surface); color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.updmark.newdata { color: var(--accent); border-color: var(--accent); font-weight: 600; cursor: pointer; min-height: 40px; bottom: 56px; }
+.savebar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 61; max-width: min(92vw, 520px); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 14px; display: flex; gap: 10px; align-items: center; }
+.savebar.bad { border-color: #b3261e; }
+.savebar .btn { min-height: 40px; }
+/* ===== END P1.5 ===== */
 </style>
 </head>
 <body>
@@ -335,7 +342,79 @@ var CONFIG = {
 var READS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1,
   groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
 var BUSY_RE = /too many|simultaneous|service invoked|try again later|rate limit|exceeded maximum execution|server error|busy/i;
+// v9.31: screens open from the last copy kept on this phone (per signed-in person), while the newest
+// answer is asked for in the background; if it differs, the screen is drawn again quietly.
+// A copy fetched in the last minute is used without asking at all. Sign out removes all copies.
+var KEEP = { dashboard: 1, coordDash: 1, dashList: 1, alerts: 1, alertCount: 1, volunteers: 1, groups: 1, findSchools: 1, a4List: 1,
+  corrections: 1, map: 1, school: 1, mySchools: 1, myA4Uploads: 1, flow: 1, overview: 1 };
+var FRESH_MS = 60000;
+// (APP.mem and APP.busyN start empty; see P10 where APP is made)
+function myEmail() {
+  if (APP.me && APP.me.email) return APP.me.email;
+  try { var p = String(APP.token || '').split('.'); if (p[0] === 'hs1') return atob(p[1].replace(/-/g, '+').replace(/_/g, '/')).split('|')[0].toLowerCase(); } catch (e) { }
+  return '';
+}
+function scKey(action, data) {
+  var d = Object.assign({ action: action }, data || {}); delete d.quiet; delete d.noKeep;
+  if (d.schoolId !== undefined) d.schoolId = String(d.schoolId);
+  return 'hsc:' + myEmail() + ':' + JSON.stringify(d);
+}
+function scGet(k) { try { var t = localStorage.getItem(k); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+function scPut(k, res) {
+  try {
+    var t = JSON.stringify(res); if (t.length > 900000) return;
+    localStorage.setItem(k, t);
+  } catch (e) { scTrim(); try { localStorage.setItem(k, JSON.stringify(res)); } catch (e2) { } }
+}
+function scTrim() {   // phone storage full: drop the copies of other screens (never the sign-in)
+  try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf('hsc:') === 0) localStorage.removeItem(k); }); } catch (e) { }
+}
+function scClearAll() { scTrim(); APP.mem = {}; }
+function busyMark(d) {
+  APP.busyN = Math.max(0, (APP.busyN || 0) + d);
+  var el = document.getElementById('updmark');
+  if (!el) { el = document.createElement('div'); el.id = 'updmark'; el.className = 'updmark'; el.setAttribute('role', 'status'); el.textContent = 'Updating…'; document.body.appendChild(el); }
+  el.hidden = !APP.busyN;
+}
 function apiCall(action, data) {
+  if (KEEP[action] && myEmail() && !(data && data.noKeep)) {
+    var k = scKey(action, data), m = APP.mem[k];
+    if (m && Date.now() - m.t < FRESH_MS) return Promise.resolve(JSON.parse(m.j));
+    var old = scGet(k);
+    var live = askRead(action, data).then(function (res) {
+      if (res && res.ok) { var j = JSON.stringify(res); APP.mem[k] = { t: Date.now(), j: j }; scPut(k, res); res._changed = !old || j !== JSON.stringify(old); }
+      return res;
+    });
+    if (!old || APP.noStale) return live;
+    busyMark(1);
+    live.then(function (res) { busyMark(-1); if (res && res.ok && res._changed && !(data && data.quiet)) softRefresh(); }, function () { busyMark(-1); });
+    old._stale = true;
+    return Promise.resolve(old);
+  }
+  return askRead(action, data);
+}
+// Draws the open screen again with the newest data, unless the person is typing or has a form open:
+// then a small "New data · Refresh" button appears instead.
+function softRefresh() {
+  clearTimeout(APP.srT);
+  APP.srT = setTimeout(function () {
+    if (!APP.me) return;
+    var a = document.activeElement, typing = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'ffq' && a.id !== 'vq';
+    var open = document.querySelector('#vform, #callform:not([hidden]), .modal, #pairmodal, #givemodal, #vcardmodal, #dform:not([hidden])');
+    if (typing || open) { newDataChip(); return; }
+    var y = window.scrollY;
+    route();
+    setTimeout(function () { window.scrollTo(0, y); }, 30);
+  }, 400);
+}
+function newDataChip() {
+  var el = document.getElementById('newdata');
+  if (el) return;
+  el = document.createElement('button'); el.type = 'button'; el.id = 'newdata'; el.className = 'updmark newdata'; el.textContent = 'New data · Refresh';
+  el.addEventListener('click', function () { el.remove(); var y = window.scrollY; route(); setTimeout(function () { window.scrollTo(0, y); }, 30); });
+  document.body.appendChild(el);
+}
+function askRead(action, data) {
   if (READS[action] && action !== 'me' && action !== 'warm') {
     return new Promise(function (resolve) {
       APP.q = APP.q || [];
@@ -374,6 +453,7 @@ function apiSend(body, isRead, tryNo) {
   }).then(function (res) {
       // signed out: show the sign-in page and stop here (the screen that asked waits for ever)
       if (res && res.needSignIn) { signOut(res.error); return new Promise(function () { }); }
+      if (res && res.ok && !isRead && body.action !== 'config') APP.mem = {};   // v9.31: after a save, ask the server again next time
       if (res && !res.ok && (res.busy || (isRead && BUSY_RE.test(res.error || ''))) && tryNo < 2) return again();
       return res;
     }, function () {
@@ -388,6 +468,42 @@ function warmSoon() {
   APP.warmT = setTimeout(function () { apiCall('warm'); }, 1500);
 }
 /* ===== END P3.1 ===== */
+
+
+/* ===== START P3.3 Saves that do not wait (v9.31) ===== */
+// The screen changes at once (apply), the save goes to the server in the background with "Saving…",
+// then "Saved ✓". If it fails, the change is put back (undo) and the error shows with "Try again".
+function bgSave(action, data, o) {
+  o = o || {};
+  if (o.apply) o.apply();
+  APP.saving = (APP.saving || 0) + 1; saveBar('Saving…');
+  return apiCall(action, data).then(function (res) {
+    APP.saving = Math.max(0, APP.saving - 1);
+    if (res.ok) {
+      if (o.done) o.done(res);
+      if (!APP.saving) saveBar(o.okText || 'Saved ✓', '', 2200);
+      warmSoon();
+    } else {
+      if (o.undo) o.undo();
+      saveBar((o.failText || 'Could not save') + ': ' + (res.error || ''), function () { bgSave(action, data, o); });
+    }
+    return res;
+  });
+}
+function saveBar(text, retry, hideAfter) {
+  var el = document.getElementById('savebar');
+  if (!el) { el = document.createElement('div'); el.id = 'savebar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  clearTimeout(APP.sbT);
+  el.className = 'savebar' + (retry ? ' bad' : '');
+  el.innerHTML = '<span>' + esc(text) + '</span>' + (retry ? '<button class="btn primary sm" type="button" id="sbretry">Try again</button><button class="btn sm" type="button" id="sbclose" aria-label="Close">✕</button>' : '');
+  el.hidden = false;
+  if (retry) {
+    document.getElementById('sbretry').addEventListener('click', function () { el.hidden = true; retry(); });
+    document.getElementById('sbclose').addEventListener('click', function () { el.hidden = true; });
+  }
+  if (hideAfter) APP.sbT = setTimeout(function () { el.hidden = true; }, hideAfter);
+}
+/* ===== END P3.3 ===== */
 
 /* ===== START P3.2 Google sign-in ===== */
 // The Client ID comes from the backend (Script Property OAUTH_CLIENT_ID).
@@ -423,7 +539,8 @@ function signOut(message) {
     apiCall('config').then(function (res) { APP.clientId = res.clientId || ''; signOut(message); });
     return;
   }
-  try { localStorage.removeItem('hs_session'); sessionStorage.removeItem('hs_token'); } catch (e) { }
+  try { localStorage.removeItem('hs_session'); sessionStorage.removeItem('hs_token'); localStorage.removeItem('hs_me'); } catch (e) { }
+  scClearAll(); APP.preDone = false;   // v9.31: this phone keeps no screens of the person who signed out
   if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
   showSignIn(message || '');
 }
@@ -437,24 +554,57 @@ function versionNotice(server) {
   document.getElementById('verreload').addEventListener('click', function () { location.replace(location.pathname + '?v=' + Date.now() + location.hash); });
 }
 function loadMe() {
+  var last = null;   // v9.31: open at once with the last sign-in answer for this person, check it in the background
+  try { last = JSON.parse(localStorage.getItem('hs_me') || 'null'); } catch (e) { }
+  var quick = !!(last && last.person && myEmail() && last.person.email === myEmail());
   setMain('<div class="signin-box"><div class="card">Signing you in…</div></div>');
+  if (quick) { last._stale = true; setTimeout(function () { if (!APP.me) applyMe(last, true); }, 0); busyMark(1); }   // after the whole page script has loaded
   apiCall('me').then(function (res) {
+    if (quick) busyMark(-1);
     if (!res.ok) { signOut(res.error); return; }
-    APP.me = res.person; APP.settings = res.settings || {};
-    if (res.session) { APP.token = res.session; try { localStorage.setItem('hs_session', res.session); } catch (e) { } }   // v9.10
-    APP.mySchools = res.schools || null;             // My schools come with the sign-in, saving one wait
-    APP.toolkit = res.toolkit || null;               // v9.22
-    APP.preSchools = true;
-    APP.alertCount = res.alertCount || 0; APP.alertT = Date.now();
-    APP.counts = res.counts || {};                   // v9.24: numbers on Corrections and Volunteers
-    if (res.clientId) APP.clientId = res.clientId;
-    document.getElementById('top').hidden = false;
-    document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
-    if (res.version && res.version !== pageVersion()) versionNotice(res.version);
-    buildTabs();
-    flowInit(res.person);                            // v9.29: the loop in the header
-    route();
+    var roleChanged = !APP.me || APP.me.role !== res.person.role || APP.me.email !== res.person.email;
+    try { var keep = Object.assign({}, res); delete keep.session; localStorage.setItem('hs_me', JSON.stringify(keep)); } catch (e) { }
+    applyMe(res, roleChanged);
   }).catch(function () { });
+}
+function applyMe(res, draw) {
+  APP.me = res.person; APP.settings = res.settings || {};
+  if (res.session) { APP.token = res.session; try { localStorage.setItem('hs_session', res.session); } catch (e) { } }   // v9.10
+  APP.mySchools = res.schools || null;             // My schools come with the sign-in, saving one wait
+  APP.toolkit = res.toolkit || null;               // v9.22
+  APP.preSchools = true;
+  APP.alertCount = res.alertCount || 0; APP.alertT = Date.now();
+  APP.counts = res.counts || {};                   // v9.24: numbers on Corrections and Volunteers
+  if (res.clientId) APP.clientId = res.clientId;
+  document.getElementById('top').hidden = false;
+  document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
+  if (res.version && res.version !== pageVersion() && !document.getElementById('vernote') && !res._stale) versionNotice(res.version);
+  if (!draw) { if (typeof setAlertCount === 'function') setAlertCount(APP.alertCount, APP.counts); return; }
+  buildTabs();
+  flowInit(res.person);                            // v9.29: the loop in the header
+  route();
+  preloadSoon();                                   // v9.31
+}
+// v9.31: after the first screen is shown and the phone is idle, the screens a person usually opens next
+// are fetched quietly, one at a time, once per opening (never while a screen is waiting).
+function preloadSoon() {
+  if (APP.preDone || window.HS_NO_PRELOAD) return; APP.preDone = true;
+  setTimeout(function () {
+    var role = APP.me && APP.me.role, list = [];
+    if (role === 'Admin') list = [['alertCount'], ['dashboard', { filters: DASH }], ['coordDash', { filters: CDASH }], ['volunteers'], ['alerts']];
+    else if (role === 'Coordinator') list = [['alertCount'], ['volunteers'], ['coordDash', { filters: CDASH }], ['alerts']];
+    else (APP.mySchools || []).slice(0, 5).forEach(function (x) { list.push(['school', { schoolId: x.id }]); });
+    var next = function () {
+      var it = list.shift(); if (!it || !APP.me) return;
+      if (APP.busyN > 1 || (APP.q && APP.q.length)) { list.unshift(it); setTimeout(next, 3000); return; }
+      var d = Object.assign({ quiet: true }, it[1] || {});
+      askRead(it[0], it[1]).then(function (res) {
+        if (res && res.ok) { var k = scKey(it[0], it[1]); APP.mem[k] = { t: Date.now(), j: JSON.stringify(res) }; scPut(k, res); }
+        setTimeout(next, 800);
+      });
+    };
+    next();
+  }, 2500);
 }
 /* ===== END P3.2 ===== */
 
@@ -1002,24 +1152,27 @@ function wireCall() {
     if (!v('chow')) { msg.innerHTML = '<div class="msg bad">Choose how the call went.</div>'; return; }
     var not = document.getElementById('cnot').checked;
     if (not && !v('cnotes').trim()) { msg.innerHTML = '<div class="msg bad">Write the reason the school is not willing, in the notes.</div>'; return; }
-    btn.disabled = true; btn.textContent = 'Saving…';
+    btn.disabled = true;
     var ticks = [];
     if (document.getElementById('cpit').checked) ticks.push('Pit digging / tree guard');
     if (document.getElementById('cconcern').checked) ticks.push('Concern');
     if (document.getElementById('cfollow').checked) ticks.push('Follow up');
     if (document.getElementById('cdatebad').checked) ticks.push(WORDS.dateTick);   // v9.19: coordinators can reassign
     var call = { schoolId: s.id, date: v('cdate'), who: v('cwho'), whoOther: v('cwhoo'), how: v('chow'), howOther: v('chowo'), next: v('cnext'), notes: v('cnotes'), notWilling: not, ticks: ticks };
-    apiCall('saveCall', call).then(function (res) {
-      btn.disabled = false; btn.textContent = 'Save call';
-      if (!res.ok) { msg.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
-      s.calls = s.calls || [];
-      s.calls.unshift({ date: niceDate(call.date), who: call.who, whoOther: call.whoOther, how: call.how, howOther: call.howOther, notWilling: not,
-                        notes: call.notes, next: call.next ? niceDate(call.next) : '', by: APP.me.email, ticks: ticks.join(', ') });
-      addAlerts(s, ticks);
-      if (!s.lastCall || call.date > s.lastCall) s.lastCall = call.date;
-      if (not) { s.notWilling = true; s.first.notWillingReason = call.notes; }
-      keepClear('call');
-      toast('Call saved.'); redraw(['callbox', 'managebox']);
+    var snap = JSON.stringify({ calls: s.calls || [], alerts: s.alerts, lastCall: s.lastCall, notWilling: s.notWilling, first: s.first });
+    var paint = function () { if (APP.school === s) redraw(['callbox', 'managebox'], true); };
+    bgSave('saveCall', call, {   // v9.31: shown at once, saved in the background
+      apply: function () {
+        s.calls = s.calls || [];
+        s.calls.unshift({ date: niceDate(call.date), who: call.who, whoOther: call.whoOther, how: call.how, howOther: call.howOther, notWilling: not,
+                          notes: call.notes, next: call.next ? niceDate(call.next) : '', by: APP.me.email, ticks: ticks.join(', ') });
+        addAlerts(s, ticks);
+        if (!s.lastCall || call.date > s.lastCall) s.lastCall = call.date;
+        if (not) { s.notWilling = true; s.first.notWillingReason = call.notes; }
+        keepClear('call'); paint();
+      },
+      undo: function () { Object.assign(s, JSON.parse(snap)); paint(); },
+      okText: 'Call saved ✓', failText: 'The call was not saved'
     });
   });
 }
@@ -1308,6 +1461,7 @@ function visitBox(s) {
   if (!s.canVisit) h += '<p class="small">' + WORDS.visitOff + '</p>';
   else h += '<div id="vfwrap"><button class="btn primary" type="button" id="vfopen">' + (APP.me.role === 'Admin' && s.assignedTo !== APP.me.email ? 'Enter a visit (office)' : '+ Record your visit') + '</button>' +
     (hasDraft(s.id) ? ' ' + chip('Draft saved on this phone', 'warn') : '') + '</div>';
+  if (APP.savingVisit && String(APP.savingVisit.id) === String(s.id)) h += '<div class="msg" style="margin-top:10px">Saving the visit of ' + esc(niceDate(APP.savingVisit.day)) + '…</div>';   // v9.31
   h += '<div id="vhist">' + visitHistory(s) + '</div>';
   return h;
 }
@@ -1529,25 +1683,39 @@ function saveVisitForm() {
   var s = APP.school, v = readVisitForm(), msg = document.getElementById('vf-msg'), btn = document.getElementById('vf-save');
   if (!v.date) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose the date of the visit.</div>'; return; }
   if (!v.how) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose how the visit went.</div>'; return; }
-  btn.disabled = true; btn.textContent = 'Saving…';
-  var o = APP.office && String(APP.office.schoolId) === String(s.id) ? APP.office : null;
-  apiCall('saveVisit', { schoolId: s.id, v: v, photos: APP.visitPhotos || [], visitId: APP.editVisit ? APP.editVisit.id : '',
-                         a4Id: o ? o.a4Id : '', volunteer: o ? o.volunteer : '' }).then(function (res) {
-    btn.disabled = false; btn.textContent = 'Save visit';
-    if (!res.ok) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">' + esc(res.error) + '</div>'; return; }
-    clearTimeout(APP.draftTimer);
-    if (!APP.editVisit) { try { localStorage.removeItem(draftKey(s.id)); } catch (e) { } }
-    toast(o ? 'Visit entered and the A4 form marked as entered.' : 'Visit saved. Thank you!');
-    s.visitsList = res.visits || s.visitsList;
-    (s.visitsList || []).forEach(function (x) { if (x.day && (!s.lastVisit || x.day > s.lastVisit)) s.lastVisit = x.day; });
-    if (res.notWilling) s.notWilling = true;
-    addAlerts(s, v.rTicks || []);
-    if (o) (s.a4 || []).forEach(function (u) { if (u.id === o.a4Id) u.entered = true; });
-    var back = o && o.fromList;
-    APP.office = null; APP.editVisit = null;
-    redraw(['visitbox', 'formbox']);
-    if (back) location.hash = 'admin/a4';
-  });
+  btn.disabled = true;
+  var o = APP.office && String(APP.office.schoolId) === String(s.id) ? APP.office : null, wasEdit = !!APP.editVisit;
+  var payload = { schoolId: s.id, v: v, photos: APP.visitPhotos || [], visitId: APP.editVisit ? APP.editVisit.id : '',
+                  a4Id: o ? o.a4Id : '', volunteer: o ? o.volunteer : '' };
+  // v9.31: the form closes at once and the visit is saved in the background ("Saving…" on the page).
+  // The draft stays on this phone until the server says it is saved, so nothing typed is lost if it fails.
+  clearTimeout(APP.draftTimer);
+  var back = o && o.fromList;
+  APP.office = null; APP.editVisit = null;
+  var send = function () {
+    APP.savingVisit = { id: s.id, day: v.date };
+    if (APP.school === s) redraw(['visitbox'], true);
+    APP.saving = (APP.saving || 0) + 1; saveBar('Saving the visit…');
+    apiCall('saveVisit', payload).then(function (res) {
+      APP.saving = Math.max(0, APP.saving - 1);
+      APP.savingVisit = null;
+      if (!res.ok) {
+        if (APP.school === s) redraw(['visitbox'], true);
+        saveBar('The visit was not saved: ' + (res.error || '') + ' Your answers are kept on this phone.', send);
+        return;
+      }
+      if (!wasEdit) { try { localStorage.removeItem(draftKey(s.id)); } catch (e) { } }
+      s.visitsList = res.visits || s.visitsList;
+      (s.visitsList || []).forEach(function (x) { if (x.day && (!s.lastVisit || x.day > s.lastVisit)) s.lastVisit = x.day; });
+      if (res.notWilling) s.notWilling = true;
+      addAlerts(s, v.rTicks || []);
+      if (o) (s.a4 || []).forEach(function (u) { if (u.id === o.a4Id) u.entered = true; });
+      if (APP.school === s) redraw(['visitbox', 'formbox']); else { APP.pages[s.id] = { s: s, t: Date.now() }; syncListItem(s); warmSoon(); }
+      saveBar(o ? 'Visit entered and the A4 form marked as entered ✓' : 'Visit saved ✓ Thank you!', '', 3000);
+    });
+  };
+  send();
+  if (back) location.hash = 'admin/a4';
 }
 /* ===== END P6.2 ===== */
 
@@ -1880,12 +2048,19 @@ function wireOriented(root, after) {   // v9.23
   Array.prototype.forEach.call(document.querySelectorAll(root + ' [data-orient]'), function (b) {
     b.addEventListener('click', function (ev) {
       ev.stopPropagation(); b.disabled = true;
-      apiCall('oriented', { email: b.dataset.orient }).then(function (r) {
-        if (!r.ok) { b.disabled = false; toast(r.error); return; }
-        (APP.vols || []).forEach(function (v) { if (v.email === b.dataset.orient) { v.needsOrient = false; v.orientedOn = 'today'; } });
-        APP.counts = APP.counts || {}; APP.counts.newVols = Math.max(0, (APP.counts.newVols || 1) - 1);   // v9.24
-        setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
-        toast('Marked as oriented.'); after(b);
+      var em = b.dataset.orient;
+      bgSave('oriented', { email: em }, {   // v9.31: shown at once, saved in the background
+        apply: function () {
+          (APP.vols || []).forEach(function (v) { if (v.email === em) { v.needsOrient = false; v.orientedOn = 'today'; } });
+          APP.counts = APP.counts || {}; APP.counts.newVols = Math.max(0, (APP.counts.newVols || 1) - 1);   // v9.24
+          setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
+          after(b);
+        },
+        undo: function () {
+          (APP.vols || []).forEach(function (v) { if (v.email === em) { v.needsOrient = true; v.orientedOn = ''; } });
+          APP.counts.newVols = (APP.counts.newVols || 0) + 1; setAlertCount((APP.alertCount || 0) + 1); after(b);
+        },
+        okText: 'Marked as oriented ✓', failText: 'Not marked as oriented'
       });
     });
   });
@@ -1900,13 +2075,13 @@ function wirePersonPanel(root, redrawFn) {   // v9.25: also used in the admin's 
     var text = document.getElementById('rt').value.trim();
     if (!text) { document.getElementById('pmsg').innerHTML = '<div class="msg bad">Write the remark.</div>'; return; }
     var kind = document.getElementById('rk').value || 'Other', about = document.getElementById('rd').value;
-    rs.disabled = true; rs.textContent = 'Saving…';
-    apiCall('addRemark', { volunteer: rs.dataset.for, kind: kind, aboutDate: about, remark: text }).then(function (r) {
-      rs.disabled = false; rs.textContent = 'Save remark';
-      if (!r.ok) { document.getElementById('pmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
-      var v = APP.vols.filter(function (x) { return x.email === rs.dataset.for; })[0];
-      if (v) v.remarks.unshift({ kind: kind, remark: text, about: about ? niceDate(about) : '', by: APP.me.email, on: niceDate(todayIST()), recent: true });
-      toast('Remark saved.'); redrawFn();
+    rs.disabled = true;
+    var who = rs.dataset.for, item = { kind: kind, remark: text, about: about ? niceDate(about) : '', by: APP.me.email, on: niceDate(todayIST()), recent: true };
+    var vOf = function () { return (APP.vols || []).filter(function (x) { return x.email === who; })[0]; };
+    bgSave('addRemark', { volunteer: who, kind: kind, aboutDate: about, remark: text }, {   // v9.31: shown at once, saved in the background
+      apply: function () { var v = vOf(); if (v) v.remarks.unshift(item); redrawFn(); },
+      undo: function () { var v = vOf(); if (v) v.remarks = v.remarks.filter(function (x) { return x !== item; }); redrawFn(); },
+      okText: 'Remark saved ✓', failText: 'The remark was not saved'
     });
   });
   var ps = document.getElementById('psave');
@@ -2681,13 +2856,21 @@ function alertsBlock(boxId, full) {
     Array.prototype.forEach.call(box.querySelectorAll('[data-adone]'), function (b) {
       b.addEventListener('click', function () {
         b.disabled = true;
-        apiCall('alertDone', { visitId: b.dataset.adone }).then(function (r) {
-          if (!r.ok) { toast(r.error); b.disabled = false; return; }
-          toast('Marked done.');
-          var row = b.closest('.alert-row'); if (row) row.remove();
-          var c = document.getElementById('acount'); if (c) c.textContent = String(Math.max(0, Number(c.textContent) - 1));
-          setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
-          APP.pages = {}; APP.mySchools = null; warmSoon();
+        var row = b.closest('.alert-row'), parent = row && row.parentNode, nextEl = row && row.nextSibling;
+        var c = document.getElementById('acount');
+        bgSave('alertDone', { visitId: b.dataset.adone }, {   // v9.31: shown at once, saved in the background
+          apply: function () {
+            if (row) row.remove();
+            if (c) c.textContent = String(Math.max(0, Number(c.textContent) - 1));
+            setAlertCount(Math.max(0, (APP.alertCount || 1) - 1));
+          },
+          undo: function () {
+            if (row && parent) { parent.insertBefore(row, nextEl); b.disabled = false; }
+            if (c) c.textContent = String(Number(c.textContent) + 1);
+            setAlertCount((APP.alertCount || 0) + 1);
+          },
+          done: function () { APP.pages = {}; APP.mySchools = null; },
+          okText: 'Marked done ✓', failText: 'Not marked done'
         });
       });
     });
@@ -3280,7 +3463,7 @@ window.addEventListener('hashchange', route);
 /* ===== END P10.2 ===== */
 
 /* ===== START P10.3 Small helpers ===== */
-var APP = { token: '', clientId: '', me: null, settings: {}, vols: [], volsT: 0, school: null, a4files: [], preSchools: null, mySchools: null, pages: {}, openVol: '', backHash: '',
+var APP = { mem: {}, busyN: 0, token: '', clientId: '', me: null, settings: {}, vols: [], volsT: 0, school: null, a4files: [], preSchools: null, mySchools: null, pages: {}, openVol: '', backHash: '',
             where: { top: '', sub: '' }, picked: {}, office: null, editVisit: null, visitPhotos: [], giveTo: '', usePref: false, people: [], points: [], map: null,
             grpRes: null, findRes: null, corr: null };
 function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
