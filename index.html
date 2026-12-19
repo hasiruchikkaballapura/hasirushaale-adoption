@@ -1658,6 +1658,13 @@ function wireMedia() {
     var btn = this; btn.disabled = true; btn.textContent = 'Uploading…';
     apiCall('saveMedia', { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: expl }).then(function (res) {
       btn.disabled = false; btn.textContent = 'Upload';
+      if (!res.ok && res.netErr) {   // v9.34.1: no signal: the photo waits in the upload bar and goes by itself when the signal returns
+        var mm = document.getElementById('mmsg'); if (mm) mm.innerHTML = '';
+        APP.ups.push({ schoolId: s.id, schoolName: s.name, photo: { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: expl },
+                       file: { name: picked.name || 'photo.jpg', type: 'image/jpeg', size: 1 }, explanation: expl, state: 'failed', error: res.error, done: 0, tries: 0 });
+        upBar(); redraw(['mediabox'], true);
+        return;
+      }
       if (!res.ok) { document.getElementById('mmsg').innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
       s.media = s.media || [];
       if (res.item) s.media.unshift(res.item);
@@ -1684,7 +1691,7 @@ function upNext() {
   var j = APP.ups.filter(function (x) { return x.state === 'waiting'; })[0];
   if (!j) return;
   j.state = 'sending'; upBar();
-  var go = APP.upDirectOff ? upOld(j) : upDirect(j);
+  var go = j.photo ? apiCall('saveMedia', j.photo) : APP.upDirectOff ? upOld(j) : upDirect(j);   // v9.34.1: a photo that waited for signal
   go.then(function (res) {
     if (res && res.ok) {
       j.state = 'done'; upBar();
@@ -1697,6 +1704,17 @@ function upNext() {
     upNext();
   });
 }
+// v9.34.1: an upload that failed for lack of signal starts again by itself when the signal returns
+// (while the app is open; up to 5 times; a refused file, e.g. too big, is never retried by itself)
+function upRetryAll() {
+  var any = false;
+  APP.ups.forEach(function (j) {
+    if (j.state === 'failed' && /internet|connection|reach|signal/i.test(j.error || '') && (j.auto = (j.auto || 0) + 1) <= 5) { j.state = 'waiting'; j.tries = 0; any = true; }
+  });
+  if (any) { APP.upDirectOff = false; upBar(); upNext(); }
+}
+window.addEventListener('online', function () { setTimeout(upRetryAll, 1500); });
+setInterval(function () { if (navigator.onLine !== false && APP.ups && APP.ups.some(function (j) { return j.state === 'failed'; })) upRetryAll(); }, 30000);
 function upStart(j) {
   return apiCall('uploadStart', { schoolId: j.schoolId, name: j.file.name, type: j.file.type || 'application/octet-stream', size: j.file.size, explanation: j.explanation });
 }
@@ -1778,7 +1796,7 @@ function upBar() {
   if (!el) { el = document.createElement('div'); el.id = 'upbar'; el.className = 'upbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
   el.innerHTML = list.map(function (j, i) {
     var pct = Math.min(100, Math.round(((j.now || j.done || 0) / (j.file.size || 1)) * 100));
-    var what = /^video/.test(j.file.type) ? 'video' : /^audio/.test(j.file.type) ? 'voice note' : 'file';
+    var what = j.photo ? 'photo' : /^video/.test(j.file.type) ? 'video' : /^audio/.test(j.file.type) ? 'voice note' : 'file';
     var line = j.state === 'failed' ? 'Upload stopped: ' + esc(j.error) : j.state === 'waiting' ? 'Waiting to upload ' + what + '…' : 'Uploading ' + what + '… ' + pct + '%';
     return '<div class="up-row"><div class="small"><b>' + esc(j.file.name) + '</b> · ' + esc(j.schoolName || '') + '</div><div>' + line + '</div>' +
       (j.state === 'sending' ? '<div class="up-track"><i style="width:' + pct + '%"></i></div>' : '') +
