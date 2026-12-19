@@ -1,4 +1,4 @@
-// Hasiru Shaale · offline helper (v9.34)
+// Hasiru Shaale · offline helper (v9.34, v9.34.1)
 // Lets the app open without internet: keeps a copy of the page and its own files on the phone.
 // The page itself is always asked from the internet first (so a new version arrives at once);
 // the phone's copy is used only when there is no answer within a few seconds.
@@ -104,5 +104,5 @@ function sendWaiting() {
   });
 }
 self.addEventListener('sync', function (e) {
-  if (e.tag === 'hs-outbox') e.waitUntil(sendWaiting());
+  if (e.tag === 'hs-outbox') e.waitUntil(self.clients.matchAll({ type: 'window' }).then(function (cs) { return cs.length ? null : sendWaiting(); }));   // v9.34.1: the open app sends by itself
 });

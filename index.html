@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-19 v9.34">
+<meta name="app-version" content="2026-12-19 v9.34.1">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -612,6 +612,7 @@ function obFlush() {
   }).catch(function () { }).then(function () {
     OB.busy = false;
     if (OB.again) { OB.again = false; return obFlush(); }   // something was saved while sending
+    obRefreshCopies();
     return obList();
   }));
 }
@@ -620,11 +621,27 @@ function obDone(it, res) {
   var o = OB.cbs[it.id]; delete OB.cbs[it.id];
   OB.list = OB.list.filter(function (x) { return x.id !== it.id; }); obMark();
   APP.mem = {};
-  if (it.schoolId) { delete APP.pages[it.schoolId]; try { localStorage.removeItem(scKey('school', { schoolId: it.schoolId })); localStorage.removeItem(scKey('school', { schoolId: Number(it.schoolId) })); } catch (e) { } }
+  if (it.schoolId) { delete APP.pages[it.schoolId]; OB.refresh = OB.refresh || {}; OB.refresh[it.schoolId] = 1; }   // v9.34.1: the phone's copy is kept and refreshed below
   if (o && o.done && !res.duplicate) { try { o.done(res); } catch (e) { } }
   if (o) saveBar(o.okText || 'Saved ✓', '', 2200);
   if ((!o || res.duplicate) && APP.school && String(APP.school.id) === it.schoolId) softRefresh();
   warmSoon();
+}
+// v9.34.1: after sending, the phone's copy of those school pages is fetched again (the old copy stays until the new
+// one arrives), so the school still opens without internet later, now with what was sent.
+function obRefreshCopies() {
+  var ids = OB.refresh || {}; OB.refresh = {};
+  if (!Object.keys(ids).length) return;
+  var pre = 'hsc:' + myEmail() + ':';
+  try {
+    Object.keys(localStorage).forEach(function (k) {
+      if (k.indexOf(pre) !== 0) return;
+      var q = null; try { q = JSON.parse(k.slice(pre.length)); } catch (e) { return; }
+      if (!q || q.action !== 'school' || !ids[String(q.schoolId)]) return;
+      var d = Object.assign({}, q); delete d.action;
+      askRead('school', d).then(function (res) { if (res && res.ok) { scPut(k, res); APP.mem[k] = { t: Date.now(), j: JSON.stringify(res) }; } });
+    });
+  } catch (e) { }
 }
 function obFailed(it) {
   var o = OB.cbs[it.id]; delete OB.cbs[it.id];
@@ -1184,7 +1201,7 @@ function openLocPaste() { var b = document.getElementById('locpastebox'), o = do
 function locHelp(code) {
   var steps = code === 1 ?
     '<b>Location is blocked for this page.</b><ol><li>Turn on <b>Location</b> on the phone (pull down from the top of the screen).</li><li>In Chrome, tap the icon left of the web address (🔒 or ⓘ) → <b>Permissions</b> → <b>Location</b> → <b>Allow</b>.</li><li>Reload the page and tap the button again.</li></ol>' :
-    '<b>The phone could not find its position.</b><ol><li>Check that <b>Location</b> is on (pull down from the top of the screen).</li><li>Step outside or near a window, wait a few seconds, and tap the button again.</li></ol>';
+    '<b>The phone could not find its position.</b><ol><li>Check that <b>Location</b> is on (pull down from the top of the screen).</li><li>Go outside, under the open sky (GPS does not work well indoors).</li><li>Open <b>Google Maps</b> for a moment until it shows your blue dot, then come back and tap the button again.</li></ol>';   // v9.34.1
   return '<div class="msg warn help" style="margin-top:6px">' + steps + '<div style="margin-top:4px">Or paste a Google Maps link of the school below.</div></div>';
 }
 function wireFirst() {
@@ -1220,15 +1237,31 @@ function wireFirst() {
     var msg = document.getElementById('locmsg'), label = '📍 Save my current location';
     if (needWhy()) return;
     if (!navigator.geolocation) { msg.innerHTML = locHelp(0); openLocPaste(); return; }
-    go.disabled = true; go.textContent = 'Finding your location…'; msg.innerHTML = '<p class="small" style="margin-top:6px">Stand in the open, away from walls. This can take up to a minute.</p>';   // v9.34
+    // v9.34.1: the phone keeps looking for up to 90 s (GPS works without mobile data, but needs the open sky).
+    // It saves at once when the position is good (30 m or better); before that, the best one so far can be saved by hand.
+    go.disabled = true; go.textContent = 'Finding your location…';
+    var best = null, done = false, wid = null, t0 = Date.now(), tick = null;
+    var show = function () {
+      var secs = Math.round((Date.now() - t0) / 1000);
+      msg.innerHTML = '<div class="small" style="margin-top:6px">Stand in the open, away from walls and trees. ' + (best ? 'Best so far: about <b>' + Math.round(best.coords.accuracy) + ' m</b>.' : 'Waiting for the phone\'s GPS…') + ' (' + secs + ' s)</div>' +
+        (best && best.coords.accuracy <= 500 ? '<button class="btn sm" type="button" id="locbest" style="margin-top:6px">Save this position (about ' + Math.round(best.coords.accuracy) + ' m)</button>' : '');
+      var lb = document.getElementById('locbest');
+      if (lb) lb.addEventListener('click', function () { finish(); });
+    };
+    var stop = function () { done = true; clearInterval(tick); if (wid !== null) navigator.geolocation.clearWatch(wid); };
     var ok = function (pos) { msg.innerHTML = ''; saveLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) }, go, label, 'Location saved (accurate to about ' + Math.round(pos.coords.accuracy) + ' m).'); };
     var fail = function (err) { go.disabled = false; go.textContent = label; msg.innerHTML = locHelp(err.code); openLocPaste(); };
-    // first a precise GPS position; if that times out, a rougher one (mobile network or Wi-Fi)
-    navigator.geolocation.getCurrentPosition(ok, function (err) {
-      if (err.code === 1) return fail(err);
-      go.textContent = 'Still trying (rough position)…';
-      navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 });
-    }, { enableHighAccuracy: true, timeout: 60000, maximumAge: 0 });   // v9.34: GPS works without mobile data but can need up to a minute
+    var finish = function () { if (done) return; stop(); if (best) ok(best); else fail({ code: 3 }); };
+    show(); tick = setInterval(function () { if (!done) show(); }, 2000);
+    wid = navigator.geolocation.watchPosition(function (pos) {
+      if (done) return;
+      if (!best || pos.coords.accuracy < best.coords.accuracy) best = pos;
+      if (pos.coords.accuracy <= 30) finish(); else show();
+    }, function (err) {
+      if (done) return;
+      if (err.code === 1) { stop(); fail(err); }   // blocked: say how to allow it
+    }, { enableHighAccuracy: true, maximumAge: 120000, timeout: 90000 });
+    setTimeout(finish, 90000);
   });
   var lpOpen = document.getElementById('locpasteopen');
   if (lpOpen) lpOpen.addEventListener('click', openLocPaste);

@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-19 v9.34';
+var APP_VERSION = '2026-12-19 v9.34.1';
 // ===== END 0.0 =====
 
 
@@ -3331,10 +3331,15 @@ function outboxSave_(person, req) {
   var id = String(req.itemId || '');
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new Error('This saved item has a wrong ID.');
   if (req.action === 'saveVisit' && req.visitId) throw new Error('Changing a saved visit needs internet.');
-  var cache = CacheService.getScriptCache();
-  if (cache.get('cid_' + id) || clientIdSeen_(id)) return { ok: true, duplicate: true, itemId: id };
-  if (cache.get('cidp_' + id)) return { ok: false, busy: true, error: 'This item is being saved just now. It will be checked again shortly.' };
-  cache.put('cidp_' + id, '1', 120);
+  var cache = CacheService.getScriptCache(), lock = LockService.getScriptLock();
+  // v9.34.1: the check and the "being saved" mark happen under one lock, so two copies of the same item
+  // arriving at the same moment (the open app and Android's background sending) can never both be saved
+  try { lock.waitLock(20000); } catch (e) { return { ok: false, busy: true, error: 'The server is busy. It will be tried again shortly.' }; }
+  try {
+    if (cache.get('cid_' + id) || clientIdSeen_(id)) return { ok: true, duplicate: true, itemId: id };
+    if (cache.get('cidp_' + id)) return { ok: false, busy: true, error: 'This item is being saved just now. It will be checked again shortly.' };
+    cache.put('cidp_' + id, '1', 300);
+  } finally { lock.releaseLock(); }
   var res;
   try { res = route_(person, req); } finally { try { cache.remove('cidp_' + id); } catch (e) { } }
   if (res && res.ok !== false) {
