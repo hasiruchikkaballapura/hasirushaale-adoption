@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-16 v9.33';
+var APP_VERSION = '2026-12-19 v9.34';
 // ===== END 0.0 =====
 
 
@@ -189,7 +189,7 @@ var APP_TABS = {
   'Places': ['Taluk', 'Hobli', 'GP', 'Village', 'Latitude', 'Longitude', 'Found as', 'Checked on'],
   'Settings': ['Key', 'Value', 'What it means'],
   'Lists': [],            // one column per list; filled from 00.4
-  'Log': ['Time', 'Who', 'Action', 'Details']
+  'Log': ['Time', 'Who', 'Action', 'Details', 'Client ID']   // v9.34: Client ID of a save sent from a phone's waiting line
 };
 // ===== END 00.2 =====
 
@@ -207,7 +207,9 @@ var SETTINGS_START = [
   ['SCHOOLS_PER_VOLUNTEER_GUIDE', 3, 'Only a guide shown to the admin. Never a limit.'],
   ['TAB_SCHOOLS', USER_TABS.SCHOOLS, 'Name of your school tab.'],
   ['TAB_SIGNUPS', USER_TABS.SIGNUPS, 'Name of the sign-up (IMPORTRANGE) tab. Read only.'],
-  ['TAB_SAPLING_KINDS', USER_TABS.SAPLING_KINDS, 'Name of the sapling kinds tab.']
+  ['TAB_SAPLING_KINDS', USER_TABS.SAPLING_KINDS, 'Name of the sapling kinds tab.'],
+  ['OFFLINE_MODE', 'Off', 'Working without internet (v9.34): Off, Test (only the emails in OFFLINE_TEST_EMAILS) or On (everyone).'],   // v9.34
+  ['OFFLINE_TEST_EMAILS', 'ranganatha.kulkarni@sadhguru.org, rrkulkarni2026@gmail.com', 'Who gets working without internet while OFFLINE_MODE is Test (comma separated).']
 ];
 // ===== END 00.3 =====
 
@@ -1827,7 +1829,7 @@ function addRemark_(person, req) {
     'Remark ID': 'R-' + stamp_(),
     'Volunteer': vol, 'Kind': req.kind || 'Other', 'Remark': text.slice(0, 2000),
     'About date': m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : '',
-    'Written by': person.email, 'Written on': now_()
+    'Written by': person.email, 'Written on': when_(req)   // v9.34: the time it was written on the phone
   }]);
   return { ok: true };
 }
@@ -2466,11 +2468,12 @@ function saveLocation_(person, req) {
   var had = !!s.location;
   if (had && !String(req.reason || '').trim()) throw new Error('Write why the location is changing.');
   var link = 'https://www.google.com/maps?q=' + lat.toFixed(6) + ',' + lng.toFixed(6);
-  setStatus_(s.id, { 'Location link': link, 'Latitude': lat, 'Longitude': lng, 'Location date': now_(), 'Location by': person.email });
-  append_(tab_('Locations'), [{ 'School ID': s.id, 'Date': now_(), 'Location link': link, 'Latitude': lat, 'Longitude': lng,
+  var at = when_(req);   // v9.34: the time it was taken at the school
+  setStatus_(s.id, { 'Location link': link, 'Latitude': lat, 'Longitude': lng, 'Location date': at, 'Location by': person.email });
+  append_(tab_('Locations'), [{ 'School ID': s.id, 'Date': at, 'Location link': link, 'Latitude': lat, 'Longitude': lng,
                                 'Reason for change': had ? String(req.reason).slice(0, 500) : '', 'By': person.email, 'Method': method }]);
   log_(person.email, (had ? 'Location changed' : 'Location saved') + ' (' + method + ')', 'School ' + s.id);
-  return { ok: true, link: link, date: ist_(new Date(), 'd MMM yyyy') };
+  return { ok: true, link: link, date: ist_(at, 'd MMM yyyy') };
 }
 // Finds "lat, lng" in a Google Maps link (or in typed numbers). Short links are followed (up to 5 steps).
 function coordsFromLink_(text) {
@@ -2507,12 +2510,13 @@ function saveFrontPhoto_(person, req) {
   var bytes = Utilities.base64Decode(String(req.data || '').replace(/^data:[^,]*,/, ''));
   if (!bytes.length) throw new Error('Choose a photo.');
   if (bytes.length > 8 * 1024 * 1024) throw new Error('The photo is larger than 8 MB. Please take it again.');
-  var name = 'Front_' + s.id + '_' + s.udise + '_' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd') + '.jpg';
+  var at = when_(req);   // v9.34
+  var name = 'Front_' + s.id + '_' + s.udise + '_' + Utilities.formatDate(at, TIME_ZONE, 'yyyy-MM-dd') + '.jpg';
   var file = folder_(PROP.FOLDER_FRONT_PHOTOS).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
   file.setDescription('School front photo. School ' + s.id + ' ' + s.name + ', by ' + person.email);
-  setStatus_(s.id, { 'Front photo link': file.getUrl(), 'Front photo date': now_(), 'Front photo by': person.email });
+  setStatus_(s.id, { 'Front photo link': file.getUrl(), 'Front photo date': at, 'Front photo by': person.email });
   log_(person.email, 'Front photo saved', 'School ' + s.id);
-  return { ok: true, link: file.getUrl(), date: ist_(new Date(), 'd MMM yyyy') };
+  return { ok: true, link: file.getUrl(), date: ist_(at, 'd MMM yyyy') };
 }
 // ===== END 70.2 =====
 
@@ -2521,8 +2525,9 @@ function saveBook_(person, req) {
   var s = openSchool_(person, req.schoolId);
   var v = req.value === 'Yes' ? 'Yes' : req.value === 'No' ? 'No' : '';
   if (!v) throw new Error('Choose Yes or No.');
-  setStatus_(s.id, { 'Book given': v, 'Book date': now_(), 'Book by': person.email });
-  return { ok: true, date: ist_(new Date(), 'd MMM yyyy') };
+  var at = when_(req);   // v9.34
+  setStatus_(s.id, { 'Book given': v, 'Book date': at, 'Book by': person.email });
+  return { ok: true, date: ist_(at, 'd MMM yyyy') };
 }
 // ===== END 70.3 =====
 
@@ -3013,11 +3018,11 @@ function lists_() {
 
 // ===== START 88.3 Change a switch (admin) =====
 // Only these keys can be changed from the app; every other setting is changed in the Settings tab.
-var SWITCH_KEYS = ['VISIT_FORM_VOLUNTEERS', 'VISIT_FORM_COORDINATORS', 'MAP_VOLUNTEERS', 'MAP_COORDINATORS'];
+var SWITCH_KEYS = ['VISIT_FORM_VOLUNTEERS', 'VISIT_FORM_COORDINATORS', 'MAP_VOLUNTEERS', 'MAP_COORDINATORS', 'OFFLINE_MODE'];
 function setSwitch_(person, req) {
   need_(person, 'Admin');
   if (SWITCH_KEYS.indexOf(req.key) < 0) throw new Error('This setting cannot be changed from the app.');
-  var value = req.value === 'On' ? 'On' : 'Off';
+  var value = req.value === 'On' ? 'On' : (req.key === 'OFFLINE_MODE' && req.value === 'Test') ? 'Test' : 'Off';   // v9.34: OFFLINE_MODE also has Test
   var sh = tab_('Settings'), data = read_(sh), done = false;
   data.rows.forEach(function (r) {
     if (clean_(get_(r, 'Key')) === req.key) { sh.getRange(r._row, data.head.indexOf('Value') + 1).setValue(value); done = true; }
@@ -3031,7 +3036,21 @@ function setSwitch_(person, req) {
 function switches_() {
   var st = settings_(), out = {};
   SWITCH_KEYS.forEach(function (k) { out[k] = /^on$/i.test(String(st[k]).trim()) ? 'On' : 'Off'; });
+  out.OFFLINE_MODE = offlineMode_();   // v9.34
   return out;
+}
+// v9.34: working without internet. Off = the app as before (and phones remove the offline helper);
+// Test = only the emails in OFFLINE_TEST_EMAILS; On = everyone.
+function offlineMode_() {
+  var v = String(settings_().OFFLINE_MODE || '').trim();
+  return /^on$/i.test(v) ? 'On' : /^test$/i.test(v) ? 'Test' : 'Off';
+}
+function offlineFor_(person) {
+  var m = offlineMode_();
+  if (m === 'On') return 'On';
+  if (m !== 'Test') return 'Off';
+  var list = String(settings_().OFFLINE_TEST_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(String);
+  return list.indexOf(String(person.email).toLowerCase()) >= 0 ? 'On' : 'Off';
 }
 // ===== END 88.3 =====
 
@@ -3288,7 +3307,7 @@ function handle_(req) {
         try { return routeCached_(person, c); } catch (e1) { return { ok: false, error: String(e1 && e1.message || e1) }; }
       }) };
     }
-    var res = READ_ACTIONS[action] ? routeCached_(person, req) : route_(person, req);
+    var res = READ_ACTIONS[action] ? routeCached_(person, req) : (req.itemId && OUTBOX_ACTIONS[action]) ? outboxSave_(person, req) : route_(person, req);   // v9.34
     if (!READ_ACTIONS[action] && res && res.ok !== false && !NO_CHANGE_ACTIONS[action]) {   // v9.30: something changed, so remembered answers are old
       if (MEDIA_ACTIONS[action]) bumpMedia_(); else bumpData_();   // v9.33: a photo/video only changes that school's page
     }
@@ -3304,6 +3323,55 @@ var READ_ACTIONS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, schoo
 var CACHED_ACTIONS = { flow: 1, alertCount: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1, groups: 1, a4List: 1,
   corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
 var CACHE_ANSWER_SECONDS = 300;
+// v9.34: saves that may come from a phone's waiting line (made without internet, sent later).
+// Each carries its own Client ID; the server saves an ID only once (Log tab, column "Client ID"),
+// so an item sent twice (the answer was lost on a weak signal) is never saved twice.
+var OUTBOX_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1 };
+function outboxSave_(person, req) {
+  var id = String(req.itemId || '');
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new Error('This saved item has a wrong ID.');
+  if (req.action === 'saveVisit' && req.visitId) throw new Error('Changing a saved visit needs internet.');
+  var cache = CacheService.getScriptCache();
+  if (cache.get('cid_' + id) || clientIdSeen_(id)) return { ok: true, duplicate: true, itemId: id };
+  if (cache.get('cidp_' + id)) return { ok: false, busy: true, error: 'This item is being saved just now. It will be checked again shortly.' };
+  cache.put('cidp_' + id, '1', 120);
+  var res;
+  try { res = route_(person, req); } finally { try { cache.remove('cidp_' + id); } catch (e) { } }
+  if (res && res.ok !== false) {
+    try { cache.put('cid_' + id, '1', 21600); } catch (e) { }
+    logClient_(person.email, req, id);
+    res.itemId = id;
+  }
+  return res;
+}
+function clientIdSeen_(id) {
+  var sh = tab_('Log'); if (!sh) return false;
+  var last = sh.getLastRow(), col = logIdCol_(sh, false);
+  if (!col || last < 2) return false;
+  return !!sh.getRange(2, col, last - 1, 1).createTextFinder(id).matchEntireCell(true).findNext();
+}
+function logIdCol_(sh, make) {
+  var w = Math.max(sh.getLastColumn(), 4), head = sh.getRange(1, 1, 1, w).getValues()[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var i = head.indexOf('client id');
+  if (i >= 0) return i + 1;
+  if (!make) return 0;
+  sh.getRange(1, 5).setValue('Client ID');   // the one new column (v9.34), right after Details
+  return 5;
+}
+function logClient_(who, req, id) {
+  try {
+    var sh = tab_('Log'); if (!sh) return;
+    var col = logIdCol_(sh, true), row = [now_(), who || '', 'Saved from the phone', req.action + ' · made on the phone ' + ist_(when_(req), 'dd/MM/yyyy HH:mm')];
+    while (row.length < col - 1) row.push('');
+    row.push(id);
+    sh.appendRow(row);
+  } catch (e) { /* the log must never stop the real work */ }
+}
+// v9.34: the time an item was made on the phone (kept while it waited for internet); the server's time otherwise
+function when_(req) {
+  var t = Number(req && req.madeAt), n = Date.now();
+  return t > n - 30 * 86400000 && t < n + 300000 ? new Date(t) : new Date();
+}
 // v9.33: saves that only add a row to the Media tab (read only by the school page) bump a separate
 // media version, so all other remembered answers stay; opening an upload slot changes nothing.
 var MEDIA_ACTIONS = { saveMedia: 1, uploadDone: 1 };
@@ -3353,7 +3421,8 @@ function route_(person, req) {
                  settings: { mapVolunteers: st.MAP_VOLUNTEERS, mapCoordinators: st.MAP_COORDINATORS,
                              visitFormVolunteers: st.VISIT_FORM_VOLUNTEERS, visitFormCoordinators: st.VISIT_FORM_COORDINATORS,
                              schoolsGuide: st.SCHOOLS_PER_VOLUNTEER_GUIDE, visitDueDays: num_(st.VISIT_DUE_DAYS) || 120,
-                             callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72 },
+                             callDueDays: num_(st.CALL_DUE_DAYS) || 30, editHours: num_(st.EDIT_HOURS) || 72,
+                             offline: offlineFor_(person) },   // v9.34
                  alertCount: person.role === 'Volunteer' ? 0 : me_c.alerts,
                  counts: person.role === 'Volunteer' ? null : me_c.counts };
       case 'flow':          return { ok: true, flow: flowInfo_(person) };   // v9.29

@@ -77,7 +77,8 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-16 v9.33">
+<meta name="app-version" content="2026-12-19 v9.34">
+<link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -311,6 +312,14 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 .up-track { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: 6px; }
 .up-track i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 /* ===== END P1.6 ===== */
+/* ===== START P1.7 Working without internet (v9.34) ===== */
+.obmark { display: inline-block; margin-top: 4px; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; background: var(--surface); color: var(--muted); cursor: pointer; min-height: 32px; }
+.obmark.wait { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.obmark.bad { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); font-weight: 600; }
+.obmark.good { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.ob-row { border-top: 1px solid var(--line); padding: 8px 0; }
+.ob-row:first-child { border-top: 0; }
+/* ===== END P1.7 ===== */
 </style>
 </head>
 <body>
@@ -321,7 +330,7 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
     <div class="top-row">
       <div><div class="brand">Hasiru Shaale · Phase 2</div><div class="title">School adoption</div></div>
       <nav class="fl-strip" id="flstrip" aria-label="How Hasiru Shaale works"></nav>
-      <div class="who"><div id="who-name"></div><button class="link" id="signout" type="button">Sign out</button></div>
+      <div class="who"><div id="who-name"></div><button class="link" id="signout" type="button">Sign out</button><div><button class="obmark" id="obmark" type="button" hidden></button></div></div>
     </div>
     <nav class="tabs" id="tabs" role="tablist"></nav>
   </div>
@@ -441,15 +450,17 @@ function flushReads() {
 }
 // Sends one request. try 0, 1, 2: a "Google is busy" answer is tried again for everything;
 // a lost connection is tried again only for reads (a save might already have gone through).
-function apiSend(body, isRead, tryNo) {
+function apiSend(body, isRead, tryNo, ms) {
   tryNo = tryNo || 0;
-  var again = function () { return new Promise(function (ok) { setTimeout(ok, 1500 * (tryNo + 1)); }).then(function () { return apiSend(body, isRead, tryNo + 1); }); };
+  var again = function () { return new Promise(function (ok) { setTimeout(ok, 1500 * (tryNo + 1)); }).then(function () { return apiSend(body, isRead, tryNo + 1, ms); }); };
   var req = Object.assign({ token: APP.token || '' }, body);
+  var ctl = ms && window.AbortController ? new AbortController() : null, tm = ctl ? setTimeout(function () { ctl.abort(); }, ms) : 0;   // v9.34: a weak signal must not hang for ever
   return fetch(CONFIG.EXEC_URL, {
     method: 'POST', redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // plain text, so the browser sends it straight away
-    body: JSON.stringify(req)
+    body: JSON.stringify(req), signal: ctl ? ctl.signal : undefined
   }).then(function (r) {
+    clearTimeout(tm);
     return r.text().then(function (t) {
       try { return JSON.parse(t); } catch (e) {   // Google's own error page instead of our answer
         return { ok: false, busy: isRead || /too many|simultaneous|invoked too many/i.test(t), error: 'The server is busy. Please try again in a moment.' };
@@ -462,8 +473,9 @@ function apiSend(body, isRead, tryNo) {
       if (res && !res.ok && (res.busy || (isRead && BUSY_RE.test(res.error || ''))) && tryNo < 2) return again();
       return res;
     }, function () {
-      if (isRead && tryNo < 2) return again();
-      return { ok: false, error: 'Could not reach the server. Check the internet and try again.' };
+      clearTimeout(tm);
+      if (isRead && tryNo < 2 && navigator.onLine !== false) return again();
+      return { ok: false, netErr: true, error: offOn() ? 'Needs internet. Please try again where there is signal.' : 'Could not reach the server. Check the internet and try again.' };   // v9.34
     });
 }
 // After a save, the server's short-term memory is filled again in the background,
@@ -480,6 +492,11 @@ function warmSoon() {
 // then "Saved ✓". If it fails, the change is put back (undo) and the error shows with "Try again".
 function bgSave(action, data, o) {
   o = o || {};
+  if (offOn() && OB_ACTIONS[action] && !o.direct) {   // v9.34: kept on this phone first, sent when there is signal
+    return offSave(action, data, { label: o.label, schoolId: data.schoolId, apply: o.apply, undo: o.undo,
+      done: function (res) { if (o.done) o.done(res); }, okText: o.okText, failText: o.failText },
+      function () { bgSave(action, data, Object.assign({}, o, { direct: true, apply: null })); });
+  }
   if (o.apply) o.apply();
   APP.saving = (APP.saving || 0) + 1; saveBar('Saving…');
   return apiCall(action, data).then(function (res) {
@@ -510,6 +527,204 @@ function saveBar(text, retry, hideAfter) {
 }
 /* ===== END P3.3 ===== */
 
+/* ===== START P3.4 Working without internet: the waiting line on this phone (v9.34) ===== */
+// Only when OFFLINE_MODE (Settings) is On for this person. A save is first kept on this phone (IndexedDB 'hs-outbox'),
+// then sent one by one whenever there is signal (now, when the signal returns, every 30 s, when the app is opened,
+// and on Android also by the offline helper sw.js while the app is closed). Each item has its own ID (itemId):
+// the server saves an ID only once, so an item sent twice is never saved twice.
+// Off: nothing here runs, except sending items that are still waiting from before.
+var OB_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1 };
+var OB = { db: null, busy: false, cbs: {}, list: [], had: false, timer: 0, okT: 0 };
+function offOn() { return !!(APP.settings && APP.settings.offline === 'On' && window.indexedDB); }
+function obDb() {
+  return new Promise(function (ok, no) {
+    if (OB.db) return ok(OB.db);
+    var r = indexedDB.open('hs-outbox', 1);
+    r.onupgradeneeded = function () { r.result.createObjectStore('items', { keyPath: 'id' }); };
+    r.onsuccess = function () { OB.db = r.result; ok(OB.db); };
+    r.onerror = function () { no(r.error); };
+  });
+}
+function obTx(mode, fn) {
+  return obDb().then(function (db) {
+    return new Promise(function (ok, no) {
+      var tx = db.transaction('items', mode), q = fn(tx.objectStore('items'));
+      tx.oncomplete = function () { ok(q && q.result); };
+      tx.onerror = function () { no(tx.error); }; tx.onabort = function () { no(tx.error); };
+    });
+  });
+}
+function obPut(it) { return obTx('readwrite', function (st) { st.put(it); }); }
+function obDel(id) { return obTx('readwrite', function (st) { st.delete(id); }); }
+function obAll() {
+  return obTx('readonly', function (st) { return st.getAll(); }).then(function (list) {
+    var me = myEmail();
+    return (list || []).filter(function (x) { return x.email === me; }).sort(function (a, b) { return a.madeAt - b.madeAt; });
+  });
+}
+function newItemId() { return 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
+// Keeps one save on this phone and tries to send it at once. fallback() = the save as before (if this phone cannot keep it).
+function offSave(action, data, o, fallback) {
+  o = o || {};
+  var it = { id: newItemId(), v: 1, email: myEmail(), action: action, data: data, madeAt: Date.now(), label: o.label || action,
+             schoolId: data && data.schoolId ? String(data.schoolId) : '', state: 'waiting', err: '', tok: APP.token, url: CONFIG.EXEC_URL };
+  OB.cbs[it.id] = o;
+  return obPut(it).then(function () {
+    try { localStorage.setItem('hs_ob_used', '1'); } catch (e) { }
+    OB.list.push(it); obMark();                // the screen shows it as waiting at once
+    if (o.apply) o.apply();
+    saveBar('Saving…');
+    obSyncLater();
+    return obFlush().then(function () {
+      if (OB.cbs[it.id]) { saveBar('Saved on this phone · will send when online (' + obWaitingN() + ')', '', 4000); obTip(); }
+      return { ok: true, queued: true, itemId: it.id };
+    });
+  }, function () {
+    delete OB.cbs[it.id];
+    if (fallback) fallback();   // this phone cannot keep it: save as before
+    return { ok: false, error: 'Could not keep it on this phone.' };
+  });
+}
+function obWaitingN() { return OB.list.filter(function (x) { return x.state !== 'failed'; }).length; }
+function obList() { return obAll().then(function (l) { OB.list = l; obMark(); return l; }, function () { OB.list = []; return []; }); }
+// Items still waiting for one school (to show "Saved on this phone" on its page)
+function obFor(schoolId, action) { return OB.list.filter(function (x) { return x.schoolId === String(schoolId) && (!action || x.action === action); }); }
+function obFlush() {
+  if (OB.busy) { OB.again = true; return OB.run || Promise.resolve(); }
+  if (!APP.token || !window.indexedDB) return Promise.resolve();
+  var used = false; try { used = !!localStorage.getItem('hs_ob_used'); } catch (e) { }
+  if (!used && !offOn()) return Promise.resolve();
+  OB.busy = true;
+  return (OB.run = obAll().then(function (list) {
+    OB.list = list; obMark();
+    var next = function (i) {
+      var it = list[i];
+      if (!it) return null;
+      if (it.state === 'failed') return next(i + 1);
+      return apiSend(Object.assign({}, it.data, { action: it.action, itemId: it.id, madeAt: it.madeAt }), false, 0, it.action === 'saveVisit' ? 90000 : 45000).then(function (res) {
+        if (res && res.ok) return obDel(it.id).then(function () { obDone(it, res); return next(i + 1); });
+        if (!res || res.netErr || res.busy) return null;   // no signal (or the server is busy): try again later
+        it.state = 'failed'; it.err = res.error || 'Not saved.';
+        return obPut(it).then(function () { obFailed(it); return next(i + 1); });
+      });
+    };
+    return next(0);
+  }).catch(function () { }).then(function () {
+    OB.busy = false;
+    if (OB.again) { OB.again = false; return obFlush(); }   // something was saved while sending
+    return obList();
+  }));
+}
+// One item reached the server: the screen that made it (if still open) finishes; the copies of that school are refreshed.
+function obDone(it, res) {
+  var o = OB.cbs[it.id]; delete OB.cbs[it.id];
+  OB.list = OB.list.filter(function (x) { return x.id !== it.id; }); obMark();
+  APP.mem = {};
+  if (it.schoolId) { delete APP.pages[it.schoolId]; try { localStorage.removeItem(scKey('school', { schoolId: it.schoolId })); localStorage.removeItem(scKey('school', { schoolId: Number(it.schoolId) })); } catch (e) { } }
+  if (o && o.done && !res.duplicate) { try { o.done(res); } catch (e) { } }
+  if (o) saveBar(o.okText || 'Saved ✓', '', 2200);
+  if ((!o || res.duplicate) && APP.school && String(APP.school.id) === it.schoolId) softRefresh();
+  warmSoon();
+}
+function obFailed(it) {
+  var o = OB.cbs[it.id]; delete OB.cbs[it.id];
+  OB.list = OB.list.map(function (x) { return x.id === it.id ? it : x; }); obMark();
+  if (o && o.undo) { try { o.undo(); } catch (e) { } }
+  saveBar((o && o.failText || 'Not saved') + ' (' + it.label + '): ' + it.err, function () { obPanel(); });
+}
+// The counter under Sign out: "Waiting for internet (3)", "Sending… (3)", "⚠ 1 not saved", then "All sent ✓".
+function obMark() {
+  var el = document.getElementById('obmark'); if (!el) return;
+  var n = obWaitingN(), bad = OB.list.length - n;
+  clearTimeout(OB.okT);
+  if (!OB.list.length) {
+    if (OB.had) { el.hidden = false; el.className = 'obmark good'; el.textContent = 'All sent ✓'; OB.okT = setTimeout(function () { el.hidden = true; }, 5000); }
+    else el.hidden = true;
+    OB.had = false;
+    return;
+  }
+  OB.had = true; el.hidden = false;
+  el.className = 'obmark ' + (bad ? 'bad' : 'wait');
+  el.textContent = bad ? '⚠ ' + bad + ' not saved' + (n ? ' · ' + n + ' waiting' : '') : (OB.busy ? 'Sending… (' + n + ')' : 'Waiting for internet (' + n + ')');
+}
+function obAge(t) { var d = new Date(t); return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }); }
+// The list of waiting items (tap the counter)
+function obPanel() {
+  var old = document.getElementById('obpanel'); if (old) old.remove();
+  var m = document.createElement('div'); m.id = 'obpanel'; m.className = 'map-modal modal';
+  var rows = OB.list.map(function (it) {
+    return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send') + '</div>' +
+      (it.state === 'failed' ? '<div style="margin-top:6px"><button class="btn sm primary" type="button" data-obretry="' + esc(it.id) + '">Try again</button> <button class="btn sm" type="button" data-obdrop="' + esc(it.id) + '">Remove</button></div>' : '') + '</div>';
+  }).join('');
+  m.innerHTML = '<div class="map-note card" style="max-height:90vh;overflow:auto"><h3>Saved on this phone</h3><p class="small">These are sent by themselves when there is internet. Until then they are only on this phone: do not sign out, clear Chrome data or change phones.</p>' +
+    (rows || '<p class="small">Nothing is waiting. All sent ✓</p>') +
+    '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="button" id="obsend">Send now</button><button class="btn" type="button" id="obclose">Close</button></div><div id="obmsg"></div></div>';
+  document.body.appendChild(m);
+  var close = function () { m.remove(); };
+  document.getElementById('obclose').addEventListener('click', close);
+  m.addEventListener('click', function (e) { if (e.target === m) close(); });
+  document.getElementById('obsend').addEventListener('click', function () {
+    document.getElementById('obmsg').innerHTML = '<p class="small">Sending…</p>';
+    obFlush().then(function () { obPanel(); });
+  });
+  Array.prototype.forEach.call(m.querySelectorAll('[data-obretry]'), function (b) {
+    b.addEventListener('click', function () {
+      var it = OB.list.filter(function (x) { return x.id === b.dataset.obretry; })[0]; if (!it) return;
+      it.state = 'waiting'; it.err = '';
+      obPut(it).then(obFlush).then(function () { obPanel(); });
+    });
+  });
+  Array.prototype.forEach.call(m.querySelectorAll('[data-obdrop]'), function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: it is lost'; return; }
+      obDel(b.dataset.obdrop).then(obList).then(function () { obPanel(); });
+    });
+  });
+}
+// One-time tip the first time something waits on this phone
+function obTip() {
+  try { if (localStorage.getItem('hs_obtip')) return; localStorage.setItem('hs_obtip', '1'); } catch (e) { return; }
+  var m = document.createElement('div'); m.className = 'map-modal modal'; m.id = 'obtip';
+  m.innerHTML = '<div class="map-note card" style="max-height:90vh;overflow:auto"><h3>Saved on this phone</h3><p>There is no internet just now, so your work is kept on this phone. It is sent by itself when the signal returns.</p>' +
+    '<ol><li><b>Before you go:</b> open the app once at home with internet, and open each of your schools once.</li>' +
+    '<li><b>At the school:</b> use the app as usual. "Saved on this phone" is fine.</li>' +
+    '<li><b>After the visit:</b> back in signal, open the app and check <b>All sent ✓</b> at the top. Until then do not sign out, clear Chrome data or change phones.</li></ol>' +
+    '<button class="btn primary" type="button" id="obtipok">OK</button></div>';
+  document.body.appendChild(m);
+  document.getElementById('obtipok').addEventListener('click', function () { m.remove(); });
+}
+// Android: ask the offline helper to send when the signal returns, even if the app is closed
+function obSyncLater() {
+  try { navigator.serviceWorker.ready.then(function (r) { if (r.sync) r.sync.register('hs-outbox').catch(function () { }); }).catch(function () { }); } catch (e) { }
+}
+// The offline helper (sw.js) keeps the page on this phone, so the app opens without internet. Off: it is removed again.
+function offlineSetup(res) {
+  if (!('serviceWorker' in navigator)) return;
+  var on = res.settings && res.settings.offline === 'On';
+  if (on) {
+    navigator.serviceWorker.register('sw.js').catch(function () { });
+    // an old copy of the page while the server already has a newer version: load the new page once
+    if (res.version && navigator.serviceWorker.controller && verNum(res.version) > verNum(pageVersion())) {
+      var key = 'hs_rl_' + res.version, done = false;
+      try { done = !!sessionStorage.getItem(key); sessionStorage.setItem(key, '1'); } catch (e) { done = true; }
+      if (!done) { location.reload(); return; }
+    }
+  } else {
+    navigator.serviceWorker.getRegistrations().then(function (list) { list.forEach(function (r) { r.unregister(); }); }).catch(function () { });
+    if (window.caches) caches.keys().then(function (ks) { ks.forEach(function (k) { if (k.indexOf('hs-offline') === 0) caches.delete(k); }); }).catch(function () { });
+  }
+}
+function verNum(v) { var m = /v(\d+)\.(\d+)/.exec(v || ''); return m ? Number(m[1]) * 1000 + Number(m[2]) : 0; }
+window.addEventListener('online', function () { if (APP.meOffline) recheckMe(); obFlush(); });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && OB.list.length) obFlush(); });
+setInterval(function () { if (OB.list.some(function (x) { return x.state !== 'failed'; })) obFlush(); }, 30000);
+try { navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.type === 'hs-outbox') obList(); }); } catch (e) { }
+window.addEventListener('beforeunload', function (e) {
+  if (OB.busy && navigator.onLine) { e.preventDefault(); e.returnValue = ''; }   // only while sending; waiting items are safe on the phone
+});
+document.addEventListener('click', function (e) { if (e.target && e.target.id === 'obmark') obPanel(); });
+/* ===== END P3.4 ===== */
+
 /* ===== START P3.2 Google sign-in ===== */
 // The Client ID comes from the backend (Script Property OAUTH_CLIENT_ID).
 // The Google sign-in is used once; the app then keeps its own 30-day sign-in pass on this phone (v9.10).
@@ -539,6 +754,7 @@ function onSignedIn(resp) {
   loadMe();
 }
 function signOut(message) {
+  OB.busy = false;   // v9.34: waiting items stay on this phone and are sent after signing in again
   APP.token = ''; APP.me = null; APP.pages = {}; APP.mySchools = null;
   if (!APP.clientId) {
     apiCall('config').then(function (res) { APP.clientId = res.clientId || ''; signOut(message); });
@@ -566,11 +782,23 @@ function loadMe() {
   if (quick) { last._stale = true; setTimeout(function () { if (!APP.me) applyMe(last, true); }, 0); busyMark(1); }   // after the whole page script has loaded
   apiCall('me').then(function (res) {
     if (quick) busyMark(-1);
+    if (!res.ok && res.netErr && quick && last.settings && last.settings.offline === 'On') { APP.meOffline = true; obFlush(); return; }   // v9.34: no internet: keep working from this phone
     if (!res.ok) { signOut(res.error); return; }
+    APP.meOffline = false;
     var roleChanged = !APP.me || APP.me.role !== res.person.role || APP.me.email !== res.person.email;
     try { var keep = Object.assign({}, res); delete keep.session; localStorage.setItem('hs_me', JSON.stringify(keep)); } catch (e) { }
     applyMe(res, roleChanged);
   }).catch(function () { });
+}
+// v9.34: the signal is back after opening without internet: check the sign-in quietly and send what waits
+function recheckMe() {
+  apiCall('me').then(function (res) {
+    if (!res.ok) { if (!res.netErr) signOut(res.error); return; }
+    APP.meOffline = false;
+    var roleChanged = !APP.me || APP.me.role !== res.person.role || APP.me.email !== res.person.email;
+    try { var keep = Object.assign({}, res); delete keep.session; localStorage.setItem('hs_me', JSON.stringify(keep)); } catch (e) { }
+    applyMe(res, roleChanged);
+  });
 }
 function applyMe(res, draw) {
   APP.me = res.person; APP.settings = res.settings || {};
@@ -583,6 +811,7 @@ function applyMe(res, draw) {
   if (res.clientId) APP.clientId = res.clientId;
   document.getElementById('top').hidden = false;
   document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
+  if (!res._stale) { offlineSetup(res); obFlush(); } else if (APP.settings.offline === 'On') obList();   // v9.34
   if (res.version && res.version !== pageVersion() && !document.getElementById('vernote') && !res._stale) versionNotice(res.version);
   if (!draw) { if (typeof setAlertCount === 'function') setAlertCount(APP.alertCount, APP.counts); return; }
   buildTabs();
@@ -913,7 +1142,11 @@ function firstBox(s) {
   var h = '<h3>' + WORDS.firstTitle + '</h3><p class="small">' + WORDS.firstHelp + '</p><div class="first-items">';
   // location
   h += '<div class="item"><b>📍 ' + WORDS.locTitle + '</b>';
-  if (f.location) {
+  var wLoc = obFor(s.id, 'saveLocation').slice(-1)[0], wPh = obFor(s.id, 'saveFrontPhoto')[0], wBk = obFor(s.id, 'saveBook').slice(-1)[0];   // v9.34
+  if (wLoc) {
+    h += chip(wLoc.state === 'failed' ? 'Not saved: ' + wLoc.err : 'Saved on this phone · will send when online', wLoc.state === 'failed' ? 'bad' : 'warn') +
+      (wLoc.data.acc ? '<div class="small" style="margin-top:4px">Accurate to about ' + Math.round(wLoc.data.acc) + ' m</div>' : '');
+  } else if (f.location) {
     h += chip('Saved ' + f.locationDate, 'good') + '<div style="margin-top:6px"><a class="btn sm" href="' + esc(f.location) + '" target="_blank" rel="noopener">Open in Google Maps</a></div>' +
          '<div style="text-align:right;margin-top:6px"><button class="link small" type="button" id="locchange">Change location</button></div>' +
          '<div id="locreason" hidden><label class="f" style="margin-top:6px">Why are you changing it?<input type="text" id="locwhy" data-keep="loc.why" placeholder="For example: the first pin was on the road"></label>' +
@@ -924,7 +1157,9 @@ function firstBox(s) {
   h += '<div id="locmsg"></div></div>';
   // front photo
   h += '<div class="item"><b>📷 ' + WORDS.photoTitle + '</b>';
-  if (f.photo) {
+  if (wPh) {
+    h += chip(wPh.state === 'failed' ? 'Not saved: ' + wPh.err : 'Saved on this phone · will send when online', wPh.state === 'failed' ? 'bad' : 'warn');
+  } else if (f.photo) {
     h += chip('Saved ' + f.photoDate, 'good') + (isAdmin ? '<div style="margin-top:6px"><a class="link small" href="' + esc(f.photo) + '" target="_blank" rel="noopener">Open the photo</a></div>' : '');
   } else {
     h += '<p class="small">One photo of the school front, taken once.</p><label class="btn primary">📷 Take or choose photo<input type="file" id="photofile" accept="image/*" hidden></label>';
@@ -932,9 +1167,10 @@ function firstBox(s) {
   h += '<div id="photomsg"></div></div>';
   // book
   h += '<div class="item"><b>📗 ' + WORDS.bookTitle + '</b>' +
-       '<div style="display:flex;gap:8px;margin-top:4px"><button class="btn' + (f.book === 'Yes' ? ' primary' : '') + '" type="button" data-book="Yes">Yes</button>' +
-       '<button class="btn' + (f.book === 'No' ? ' primary' : '') + '" type="button" data-book="No">No</button></div>' +
-       (f.book ? '<div class="small" style="margin-top:6px">Saved: ' + esc(f.book) + ', ' + esc(f.bookDate) + '</div>' : '') + '<div id="bookmsg"></div></div>';
+       '<div style="display:flex;gap:8px;margin-top:4px"><button class="btn' + ((wBk ? wBk.data.value : f.book) === 'Yes' ? ' primary' : '') + '" type="button" data-book="Yes">Yes</button>' +
+       '<button class="btn' + ((wBk ? wBk.data.value : f.book) === 'No' ? ' primary' : '') + '" type="button" data-book="No">No</button></div>' +
+       (wBk ? '<div class="small" style="margin-top:6px">' + esc(wBk.data.value) + ': saved on this phone, will send when online</div>' :
+        f.book ? '<div class="small" style="margin-top:6px">Saved: ' + esc(f.book) + ', ' + esc(f.bookDate) + '</div>' : '') + '<div id="bookmsg"></div></div>';
   return h + '</div>';
 }
 // When the phone's location does not work: a Google Maps link of the school can be pasted instead.
@@ -960,6 +1196,13 @@ function wireFirst() {
     var msg = document.getElementById('locmsg'), why = document.getElementById('locwhy');
     data.schoolId = s.id; data.reason = why ? why.value : '';
     btn.textContent = 'Saving…';
+    if (offOn()) {   // v9.34: kept on this phone first
+      offSave('saveLocation', data, { label: 'Location · ' + s.name, okText: 'Location saved ✓', failText: 'The location was not saved',
+        apply: function () { keepClear('loc'); if (APP.school === s) redraw(['firstbox']); },
+        done: function (res) { s.first.location = res.link; s.first.locationDate = res.date || 'today'; s.location = res.link; if (APP.school === s) redraw(['firstbox']); },
+        undo: function () { if (APP.school === s) redraw(['firstbox']); } }, function () { btn.disabled = false; btn.textContent = label; });
+      return;
+    }
     apiCall('saveLocation', data).then(function (res) {
       if (!res.ok) { btn.disabled = false; btn.textContent = label; msg.innerHTML = '<div class="msg bad" style="margin-top:6px">' + esc(res.error) + '</div>'; return; }
       s.first.location = res.link; s.first.locationDate = res.date || 'today'; s.location = res.link;
@@ -977,15 +1220,15 @@ function wireFirst() {
     var msg = document.getElementById('locmsg'), label = '📍 Save my current location';
     if (needWhy()) return;
     if (!navigator.geolocation) { msg.innerHTML = locHelp(0); openLocPaste(); return; }
-    go.disabled = true; go.textContent = 'Finding your location…'; msg.innerHTML = '';
-    var ok = function (pos) { saveLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude }, go, label, 'Location saved (within about ' + Math.round(pos.coords.accuracy) + ' m).'); };
+    go.disabled = true; go.textContent = 'Finding your location…'; msg.innerHTML = '<p class="small" style="margin-top:6px">Stand in the open, away from walls. This can take up to a minute.</p>';   // v9.34
+    var ok = function (pos) { msg.innerHTML = ''; saveLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) }, go, label, 'Location saved (accurate to about ' + Math.round(pos.coords.accuracy) + ' m).'); };
     var fail = function (err) { go.disabled = false; go.textContent = label; msg.innerHTML = locHelp(err.code); openLocPaste(); };
     // first a precise GPS position; if that times out, a rougher one (mobile network or Wi-Fi)
     navigator.geolocation.getCurrentPosition(ok, function (err) {
       if (err.code === 1) return fail(err);
       go.textContent = 'Still trying (rough position)…';
       navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: false, timeout: 20000, maximumAge: 300000 });
-    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    }, { enableHighAccuracy: true, timeout: 60000, maximumAge: 0 });   // v9.34: GPS works without mobile data but can need up to a minute
   });
   var lpOpen = document.getElementById('locpasteopen');
   if (lpOpen) lpOpen.addEventListener('click', openLocPaste);
@@ -1002,6 +1245,15 @@ function wireFirst() {
     var file = pf.files && pf.files[0], msg = document.getElementById('photomsg');
     if (!file) return;
     msg.innerHTML = '<div class="small" style="margin-top:6px">Uploading…</div>';
+    if (offOn()) {   // v9.34: kept on this phone first
+      shrinkFile(file).then(function (f) {
+        offSave('saveFrontPhoto', { schoolId: s.id, data: f.data }, { label: 'Front photo · ' + s.name, okText: 'Front photo saved ✓', failText: 'The front photo was not saved',
+          apply: function () { if (APP.school === s) redraw(['firstbox']); },
+          done: function (res) { s.first.photo = res.link || 'saved'; s.first.photoDate = res.date || 'today'; s.frontPhoto = s.first.photo; if (APP.school === s) redraw(['firstbox']); },
+          undo: function () { if (APP.school === s) redraw(['firstbox']); } }, function () { msg.innerHTML = '<div class="msg bad" style="margin-top:6px">Could not keep the photo on this phone. Please try again.</div>'; });
+      });
+      return;
+    }
     shrinkFile(file).then(function (f) {
       return apiCall('saveFrontPhoto', { schoolId: s.id, data: f.data });
     }).then(function (res) {
@@ -1012,6 +1264,14 @@ function wireFirst() {
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-book]'), function (b) {
     b.addEventListener('click', function () {
+      if (offOn()) {   // v9.34
+        var bv = b.dataset.book;
+        offSave('saveBook', { schoolId: s.id, value: bv }, { label: 'Book answer · ' + s.name, okText: 'Saved ✓', failText: 'The book answer was not saved',
+          apply: function () { if (APP.school === s) redraw(['firstbox']); },
+          done: function (res) { s.first.book = bv; s.bookGiven = bv; s.first.bookDate = res.date || 'today'; if (APP.school === s) redraw(['firstbox']); },
+          undo: function () { if (APP.school === s) redraw(['firstbox']); } });
+        return;
+      }
       b.disabled = true;
       apiCall('saveBook', { schoolId: s.id, value: b.dataset.book }).then(function (res) {
         b.disabled = false;
@@ -1182,7 +1442,7 @@ function wireCall() {
         keepClear('call'); paint();
       },
       undo: function () { Object.assign(s, JSON.parse(snap)); paint(); },
-      okText: 'Call saved ✓', failText: 'The call was not saved'
+      okText: 'Call saved ✓', failText: 'The call was not saved', label: 'Call log · ' + s.name   // v9.34
     });
   });
 }
@@ -1605,6 +1865,10 @@ function visitBox(s) {
   else h += '<div id="vfwrap"><button class="btn primary" type="button" id="vfopen">' + (APP.me.role === 'Admin' && s.assignedTo !== APP.me.email ? 'Enter a visit (office)' : '+ Record your visit') + '</button>' +
     (hasDraft(s.id) ? ' ' + chip('Draft saved on this phone', 'warn') : '') + '</div>';
   if (APP.savingVisit && String(APP.savingVisit.id) === String(s.id)) h += '<div class="msg" style="margin-top:10px">Saving the visit of ' + esc(niceDate(APP.savingVisit.day)) + '…</div>';   // v9.31
+  obFor(s.id, 'saveVisit').forEach(function (it) {   // v9.34
+    h += '<div class="msg ' + (it.state === 'failed' ? 'bad' : 'warn') + '" style="margin-top:10px">Visit of ' + esc(niceDate(it.data.v.date)) + ': ' +
+      (it.state === 'failed' ? 'not saved (' + esc(it.err) + '). Tap the red mark at the top.' : 'saved on this phone, will send when online.') + '</div>';
+  });
   h += '<div id="vhist">' + visitHistory(s) + '</div>';
   return h;
 }
@@ -1857,6 +2121,23 @@ function saveVisitForm() {
       saveBar(o ? 'Visit entered and the A4 form marked as entered ✓' : 'Visit saved ✓ Thank you!', '', 3000);
     });
   };
+  // v9.34: a new visit (not an edit, not the office) goes through the waiting line on this phone when offline work is On
+  if (offOn() && !wasEdit && !o) {
+    offSave('saveVisit', payload, {
+      label: 'Visit · ' + s.name + ' · ' + niceDate(v.date), okText: 'Visit saved ✓ Thank you!', failText: 'The visit was not saved',
+      apply: function () { try { localStorage.removeItem(draftKey(s.id)); } catch (e) { } if (APP.school === s) redraw(['visitbox'], true); },
+      done: function (res) {
+        s.visitsList = res.visits || s.visitsList;
+        (s.visitsList || []).forEach(function (x) { if (x.day && (!s.lastVisit || x.day > s.lastVisit)) s.lastVisit = x.day; });
+        if (res.notWilling) s.notWilling = true;
+        addAlerts(s, v.rTicks || []);
+        if (APP.school === s) redraw(['visitbox']); else { APP.pages[s.id] = { s: s, t: Date.now() }; syncListItem(s); }
+      },
+      undo: function () { try { localStorage.setItem(draftKey(s.id), JSON.stringify(v)); } catch (e) { } if (APP.school === s) redraw(['visitbox'], true); }
+    }, function () { send(); });
+    if (back) location.hash = 'admin/a4';
+    return;
+  }
   send();
   if (back) location.hash = 'admin/a4';
 }
@@ -2224,7 +2505,7 @@ function wirePersonPanel(root, redrawFn) {   // v9.25: also used in the admin's 
     bgSave('addRemark', { volunteer: who, kind: kind, aboutDate: about, remark: text }, {   // v9.31: shown at once, saved in the background
       apply: function () { var v = vOf(); if (v) v.remarks.unshift(item); redrawFn(); },
       undo: function () { var v = vOf(); if (v) v.remarks = v.remarks.filter(function (x) { return x !== item; }); redrawFn(); },
-      okText: 'Remark saved ✓', failText: 'The remark was not saved'
+      okText: 'Remark saved ✓', failText: 'The remark was not saved', label: 'Remark about ' + ((vOf() || {}).name || who)   // v9.34
     });
   });
   var ps = document.getElementById('psave');
@@ -2303,7 +2584,12 @@ function loadDashboard() {
         var on = res.switches[k[0]] === 'On';
         return '<div class="list-row" style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span>' + esc(k[1]) + '</span>' +
           '<button class="btn sm' + (on ? ' primary' : '') + '" type="button" data-switch="' + k[0] + '" data-to="' + (on ? 'Off' : 'On') + '">' + (on ? 'On' : 'Off') + '</button></div>';
-      }).join('') + '<p class="small" style="margin-top:8px">The admin and the office can always enter visits.</p></div>';
+      }).join('') +
+      // v9.34: working without internet: Off · Test (the test emails in Settings) · On (everyone)
+      '<div class="list-row" style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><span>Working without internet<br><span class="small">Test = only the emails in OFFLINE_TEST_EMAILS (Settings tab)</span></span><span style="display:flex;gap:6px">' +
+      ['Off', 'Test', 'On'].map(function (v) { var cur = (res.switches.OFFLINE_MODE || 'Off') === v; return '<button class="btn sm' + (cur ? ' primary' : '') + '" type="button" data-offmode="' + v + '"' + (cur ? ' aria-pressed="true"' : '') + '>' + v + '</button>'; }).join('') +
+      '</span></div>' +
+      '<p class="small" style="margin-top:8px">The admin and the office can always enter visits.</p></div>';
     box.innerHTML = h;
     coordDashBlock('cdash');   // v9.24
     Array.prototype.forEach.call(box.querySelectorAll('[data-dl^="goto:"]'), function (t) { t.addEventListener('click', function () { location.hash = t.dataset.dl.slice(5); }); });   // v9.25
@@ -2312,6 +2598,19 @@ function loadDashboard() {
     if (up) up.addEventListener('click', function () { if (DASH.hobli) DASH.hobli = ''; else DASH.taluk = ''; box.innerHTML = '<p class="small">Loading…</p>'; loadDashboard(); });
     Array.prototype.forEach.call(box.querySelectorAll('[data-drill]'), function (tr) {
       tr.addEventListener('click', function () { if (!DASH.taluk) DASH.taluk = tr.dataset.drill; else DASH.hobli = tr.dataset.drill; box.innerHTML = '<p class="small">Loading…</p>'; loadDashboard(); });
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-offmode]'), function (b) {   // v9.34
+      b.addEventListener('click', function () {
+        if (b.getAttribute('aria-pressed') === 'true') return;
+        if (b.dataset.offmode === 'On' && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: everyone'; return; }
+        b.disabled = true;
+        apiCall('setSwitch', { key: 'OFFLINE_MODE', value: b.dataset.offmode }).then(function (r) {
+          b.disabled = false;
+          if (!r.ok) { toast(r.error); return; }
+          Array.prototype.forEach.call(box.querySelectorAll('[data-offmode]'), function (x) { var cur = x === b; x.classList.toggle('primary', cur); x.textContent = x.dataset.offmode; x.dataset.sure = ''; if (cur) x.setAttribute('aria-pressed', 'true'); else x.removeAttribute('aria-pressed'); });
+          toast('Working without internet: ' + b.dataset.offmode + '. Phones pick it up the next time they open the app with internet.');
+        });
+      });
     });
     Array.prototype.forEach.call(box.querySelectorAll('[data-switch]'), function (b) {
       b.addEventListener('click', function () {
@@ -3637,7 +3936,11 @@ function toast(text) {
 
 /* ===== START P10.4 Start ===== */
 // If this tab already signed in, go straight in (one wait instead of two).
-document.getElementById('signout').addEventListener('click', function () { signOut(''); });
+document.getElementById('signout').addEventListener('click', function () {
+  var n = OB.list.length;   // v9.34
+  if (n && !confirm(n + ' item' + (n === 1 ? ' is' : 's are') + ' still waiting on this phone. They stay here and are sent after you sign in again with the same account. Sign out anyway?')) return;
+  signOut('');
+});
 (function start() {
   if (!/\/exec$/.test(CONFIG.EXEC_URL)) {
     setMain('<div class="signin-box"><div class="msg bad">The web app link is not filled in yet. Put it in section P2.1 of this file.</div></div>');
