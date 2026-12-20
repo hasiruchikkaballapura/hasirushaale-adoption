@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-20 v9.35.1">
+<meta name="app-version" content="2026-12-20 v9.35.2">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -308,6 +308,7 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 .savebar .btn { min-height: 40px; }
 /* ===== END P1.5 ===== */
 /* ===== START P1.6 Upload bar (v9.32) ===== */
+.upbar.mini { width: auto; padding: 4px; }
 .upbar { position: fixed; left: 12px; bottom: 12px; z-index: 62; width: min(92vw, 380px); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); font-size: 14px; display: grid; gap: 10px; }
 .up-track { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: 6px; }
 .up-track i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
@@ -590,7 +591,7 @@ function offSave(action, data, o, fallback) {
 // v9.35: a video or file kept on the phone goes into the upload bar (once per opening of the app)
 function obStartUpload(it) {
   OB.upq = OB.upq || {};
-  if (OB.upq[it.id] || !it.blob) return;
+  if (OB.upq[it.id] || !it.blob || navigator.onLine === false) return;   // v9.35.2: no signal: it simply waits on the phone
   OB.upq[it.id] = 1;
   var f = it.blob;
   try { if (!f.name) f = new File([it.blob], it.name || 'file', { type: it.type || 'application/octet-stream' }); } catch (e) { }
@@ -1807,7 +1808,12 @@ function upNext() {
       APP.ups = APP.ups.filter(function (x) { return x !== j; });
       if (j.obId) { var oid = j.obId; obDel(oid).then(function () { OB.list = OB.list.filter(function (x) { return x.id !== oid; }); obMark(); OB.refresh = OB.refresh || {}; OB.refresh[String(j.schoolId)] = 1; obRefreshCopies(); redraw(['mediabox'], true); }); }   // v9.35
     } else {
-      j.state = 'failed'; j.error = (res && res.error) || 'The upload stopped.'; upBar();
+      j.state = 'failed'; j.error = (res && res.error) || 'The upload stopped.';
+      if (j.obId && (res && res.netErr || /internet|connection|reach|signal|lost/i.test(j.error))) {   // v9.35.2: kept on the phone: it just waits for signal (counter at the top)
+        APP.ups = APP.ups.filter(function (x) { return x !== j; }); if (OB.upq) delete OB.upq[j.obId];
+        upBar(); upNext(); return;
+      }
+      upBar();
       if (j.obId && !(res && (res.netErr || /internet|connection|reach|signal/i.test(j.error)))) {   // v9.35: refused (not a signal problem): marked on the phone too
         OB.list.forEach(function (x) { if (x.id === j.obId) { x.state = 'failed'; x.err = j.error; obPut(x); } }); obMark();
       }
@@ -1901,20 +1907,54 @@ function upOld(j) {
     fr.readAsDataURL(j.file);
   });
 }
+// v9.35.2: one short line at the bottom (never covers the screen): what is uploading now, how many wait,
+// how many stopped; "Details" opens the list (each with Remove), "✕" shrinks it to a small "⬆ n" button.
+// Files kept on the phone by working without internet are NOT shown as stopped here: they wait in the
+// phone's waiting line (counter at the top) and go by themselves.
 function upBar() {
   var el = document.getElementById('upbar'), list = APP.ups.filter(function (j) { return j.state !== 'done'; });
-  if (!list.length) { if (el) el.remove(); return; }
+  if (!list.length) { if (el) el.remove(); APP.upOpen = false; APP.upMin = false; return; }
   if (!el) { el = document.createElement('div'); el.id = 'upbar'; el.className = 'upbar'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
-  el.innerHTML = list.map(function (j, i) {
-    var pct = Math.min(100, Math.round(((j.now || j.done || 0) / (j.file.size || 1)) * 100));
-    var what = j.photo ? 'photo' : /^video/.test(j.file.type) ? 'video' : /^audio/.test(j.file.type) ? 'voice note' : 'file';
-    var line = j.state === 'failed' ? 'Upload stopped: ' + esc(j.error) : j.state === 'waiting' ? 'Waiting to upload ' + what + '…' : 'Uploading ' + what + '… ' + pct + '%';
-    return '<div class="up-row"><div class="small"><b>' + esc(j.file.name) + '</b> · ' + esc(j.schoolName || '') + '</div><div>' + line + '</div>' +
-      (j.state === 'sending' ? '<div class="up-track"><i style="width:' + pct + '%"></i></div>' : '') +
-      (j.state === 'failed' ? '<button class="btn primary sm" type="button" data-upretry="' + i + '">Try again</button> <button class="btn sm" type="button" data-updrop="' + i + '">Remove</button>' : '') + '</div>';
-  }).join('');
-  Array.prototype.forEach.call(el.querySelectorAll('[data-upretry]'), function (b) { b.addEventListener('click', function () { var j = list[Number(b.dataset.upretry)]; j.state = 'waiting'; j.tries = 0; upBar(); upNext(); }); });
-  Array.prototype.forEach.call(el.querySelectorAll('[data-updrop]'), function (b) { b.addEventListener('click', function () { var j = list[Number(b.dataset.updrop)]; APP.ups = APP.ups.filter(function (x) { return x !== j; }); upBar(); }); });
+  var what = function (j) { return j.photo ? 'photo' : /^video/.test(j.file.type) ? 'video' : /^audio/.test(j.file.type) ? 'voice note' : 'file'; };
+  var pctOf = function (j) { return Math.min(100, Math.round(((j.now || j.done || 0) / (j.file.size || 1)) * 100)); };
+  var cur = list.filter(function (j) { return j.state === 'sending'; })[0];
+  var waitN = list.filter(function (j) { return j.state === 'waiting'; }).length, bad = list.filter(function (j) { return j.state === 'failed'; });
+  el.classList.toggle('mini', !!APP.upMin);
+  if (APP.upMin) {
+    el.innerHTML = '<button class="btn sm" type="button" id="upmax" aria-label="Show uploads">⬆ ' + list.length + (bad.length ? ' · ' + bad.length + ' stopped' : '') + '</button>';
+    document.getElementById('upmax').addEventListener('click', function () { APP.upMin = false; upBar(); });
+    return;
+  }
+  var head = cur ? 'Uploading ' + what(cur) + ' ' + (list.indexOf(cur) + 1) + ' of ' + list.length + '… ' + pctOf(cur) + '%' :
+    bad.length ? bad.length + ' upload' + (bad.length === 1 ? '' : 's') + ' stopped' + (bad[0].error ? ': ' + esc(bad[0].error) : '') :
+    'Waiting to upload ' + list.length + ' file' + (list.length === 1 ? '' : 's') + '…';
+  var h = '<div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><div>' + head + '</div>' +
+    (cur ? '<div class="up-track"><i style="width:' + pctOf(cur) + '%"></i></div>' : '') +
+    (cur && (waitN || bad.length) ? '<div class="small">' + (waitN ? waitN + ' waiting' : '') + (waitN && bad.length ? ' · ' : '') + (bad.length ? bad.length + ' stopped' : '') + '</div>' : '') + '</div>' +
+    '<button class="link" type="button" id="upmin" aria-label="Make smaller" style="padding:2px 6px">✕</button></div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap">' + (bad.length ? '<button class="btn primary sm" type="button" id="upretryall">Try again' + (bad.length > 1 ? ' (' + bad.length + ')' : '') + '</button>' : '') +
+    '<button class="btn sm" type="button" id="updetails">' + (APP.upOpen ? 'Hide details' : 'Details') + '</button></div>';
+  if (APP.upOpen) {
+    h += '<div style="max-height:35vh;overflow:auto;display:grid;gap:8px">' + list.map(function (j, i) {
+      var line = j.state === 'failed' ? 'Stopped: ' + esc(j.error) : j.state === 'waiting' ? 'Waiting…' : 'Uploading… ' + pctOf(j) + '%';
+      return '<div class="up-row"><div class="small"><b>' + esc(j.file.name) + '</b> · ' + esc(j.schoolName || '') + '</div><div class="small">' + line + '</div>' +
+        (j.state !== 'sending' ? '<button class="btn sm" type="button" data-updrop="' + i + '" style="margin-top:4px">Remove</button>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  el.innerHTML = h;
+  document.getElementById('upmin').addEventListener('click', function () { APP.upMin = true; upBar(); });
+  document.getElementById('updetails').addEventListener('click', function () { APP.upOpen = !APP.upOpen; upBar(); });
+  var ra = document.getElementById('upretryall');
+  if (ra) ra.addEventListener('click', function () { bad.forEach(function (j) { j.state = 'waiting'; j.tries = 0; }); upBar(); upNext(); });
+  Array.prototype.forEach.call(el.querySelectorAll('[data-updrop]'), function (b) {
+    b.addEventListener('click', function () {
+      var j = list[Number(b.dataset.updrop)];
+      if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: it is lost'; return; }
+      APP.ups = APP.ups.filter(function (x) { return x !== j; });
+      if (j.obId) { var oid = j.obId; obDel(oid).then(function () { OB.list = OB.list.filter(function (x) { return x.id !== oid; }); obMark(); redraw(['mediabox'], true); }); }   // also from the phone
+      upBar();
+    });
+  });
 }
 window.addEventListener('beforeunload', function (e) {
   if (APP.ups && APP.ups.some(function (j) { return j.state === 'sending' || j.state === 'waiting'; })) { e.preventDefault(); e.returnValue = ''; }
