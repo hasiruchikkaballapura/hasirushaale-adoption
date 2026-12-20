@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-20 v9.35">
+<meta name="app-version" content="2026-12-20 v9.35.1">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -1677,7 +1677,7 @@ function openUpdate(field, noScroll) {
 /* ===== START P5.8 Media (photos, audio, video) ===== */
 function mediaBox(s) {
   var h = '<h3>🎞 ' + WORDS.mediaTitle + '</h3><p class="small">Share a photo, a voice note or a short video from the school (up to 100 MB). It uploads in the background, so you can keep using the app.</p>' +
-    '<label class="btn">➕ Add photo, audio or video<input type="file" id="mfile" accept="image/*,audio/*,video/*" hidden></label>' +
+    '<label class="btn">➕ Add photos, audio or videos<input type="file" id="mfile" accept="image/*,audio/*,video/*" multiple hidden></label> <span class="small">(up to 10 at a time)</span>' +
     '<div id="mpick" hidden><div class="small" id="mname" style="margin-top:8px"></div>' +
     '<label class="f" style="margin-top:6px">What is it? (optional)<input type="text" id="mexpl" placeholder="For example: students watering the saplings"></label>' +
     '<div id="mmsg"></div><button class="btn primary" type="button" id="msend" style="margin-top:8px">Upload</button></div>';
@@ -1698,37 +1698,71 @@ function mediaBox(s) {
   return h;
 }
 function wireMedia() {
-  var s = APP.school, input = document.getElementById('mfile'), picked = null, raw = null;
+  // v9.35.1: several photos and videos can be chosen at once (up to 10). Each goes on its own:
+  // photos as before (one photo alone: straight away; several: one after another in the upload bar),
+  // videos/audio/files in the background straight to Drive; with working without internet: kept on the phone first.
+  var s = APP.school, input = document.getElementById('mfile'), picks = [];
+  var nameEl = function () { return document.getElementById('mname'); };
+  var show = function () {
+    var ready = picks.filter(function (p) { return p.raw || p.picked; }), wait = picks.length - ready.length;
+    if (picks.length === 1) {
+      var p = picks[0];
+      nameEl().textContent = p.raw ? p.f.name + ' (' + mb(p.f.size) + ') is ready.' : p.picked ? p.f.name + ' is ready.' : 'Preparing ' + p.f.name + '…';
+      return;
+    }
+    var ph = picks.filter(function (p) { return !p.raw; }).length, other = picks.length - ph;
+    nameEl().innerHTML = esc(picks.length + ' files ' + (wait ? '(preparing ' + wait + '…)' : 'are ready') + ': ' +
+      (ph ? ph + ' photo' + (ph === 1 ? '' : 's') : '') + (ph && other ? ', ' : '') + (other ? other + ' video' + (other === 1 ? '' : 's') + ' or file' + (other === 1 ? '' : 's') : '')) +
+      '<div class="small">' + picks.map(function (p) { return esc(p.f.name) + (p.raw ? ' (' + mb(p.f.size) + ')' : ''); }).join(' · ') + '</div>';
+  };
   input.addEventListener('change', function () {
-    var f = input.files && input.files[0];
-    if (!f) return;
-    if (f.size > UP_MAX && !/^image\//.test(f.type)) { toast('The file is larger than 100 MB. Please send a shorter video.'); return; }
+    var all = Array.prototype.slice.call(input.files || []);
+    input.value = '';
+    if (!all.length) return;
+    if (all.length > 10) { toast('Up to 10 files at a time. The first 10 are kept.'); all = all.slice(0, 10); }
+    var big = all.filter(function (f) { return f.size > UP_MAX && !/^image\//.test(f.type); });
+    if (big.length) toast((big.length === 1 ? big[0].name + ' is' : big.length + ' files are') + ' larger than 100 MB. Please send a shorter video.');
+    picks = all.filter(function (f) { return big.indexOf(f) < 0; }).map(function (f) { return { f: f, raw: /^image\//.test(f.type) ? null : f, picked: null }; });
+    if (!picks.length) return;
     document.getElementById('mpick').hidden = false;
-    picked = null; raw = null;
-    if (/^image\//.test(f.type)) {   // photos are made smaller on the phone first, as before
-      document.getElementById('mname').textContent = 'Preparing ' + f.name + '…';
-      shrinkFile(f).then(function (x) { picked = x; document.getElementById('mname').textContent = f.name + ' is ready.'; });
-    } else { raw = f; document.getElementById('mname').textContent = f.name + ' (' + mb(f.size) + ') is ready.'; }
+    document.getElementById('mmsg').innerHTML = '';
+    show();
+    picks.forEach(function (p) {   // photos are made smaller on the phone first, as before
+      if (!p.raw) shrinkFile(p.f).then(function (x) { p.picked = x; show(); });
+    });
   });
   document.getElementById('msend').addEventListener('click', function () {
-    var expl = document.getElementById('mexpl').value;
-    if (raw) {   // v9.32: videos, audio and files go in the background, straight to Drive
-      var direct = function () { uploadQueue({ schoolId: s.id, schoolName: s.name, file: raw, explanation: expl }); redraw(['mediabox'], true); };
-      if (offOn()) { obKeepFile(s, raw, expl, direct); return; }   // v9.35: kept on this phone first
-      direct();
-      return;
-    }
-    if (!picked) return;
-    if (offOn()) {   // v9.35: a photo is kept on this phone first
-      var pk = picked;
-      offSave('saveMedia', { schoolId: s.id, data: pk.data, type: pk.type, name: pk.name, explanation: expl }, {
-        label: 'Photo · ' + s.name, okText: 'Photo uploaded ✓', failText: 'The photo was not uploaded',
-        apply: function () { if (APP.school === s) redraw(['mediabox'], true); },
-        done: function (res) { s.media = s.media || []; if (res.item) s.media.unshift(res.item); if (APP.school === s) redraw(['mediabox'], true); }
-      }, function () { document.getElementById('mmsg').innerHTML = '<div class="msg bad">Could not keep the photo on this phone. Please try again.</div>'; });
-      return;
-    }
-    var btn = this; btn.disabled = true; btn.textContent = 'Uploading…';
+    var expl = document.getElementById('mexpl').value, btn = this;
+    if (!picks.length) return;
+    if (picks.some(function (p) { return !p.raw && !p.picked; })) { document.getElementById('mmsg').innerHTML = '<div class="msg">Still preparing the photos… tap Upload again in a moment.</div>'; return; }
+    var list = picks; picks = [];
+    var photos = list.filter(function (p) { return p.picked; });
+    // one photo alone, online: straight away, as before
+    if (!offOn() && list.length === 1 && photos.length === 1) { sendOnePhoto(photos[0].picked, expl, btn); return; }
+    list.forEach(function (p) {
+      if (p.raw) {   // v9.32: videos, audio and files go in the background, straight to Drive
+        var direct = function () { uploadQueue({ schoolId: s.id, schoolName: s.name, file: p.raw, explanation: expl }); redraw(['mediabox'], true); };
+        if (offOn()) obKeepFile(s, p.raw, expl, direct);   // v9.35: kept on this phone first
+        else direct();
+        return;
+      }
+      var pk = p.picked, data = { schoolId: s.id, data: pk.data, type: pk.type, name: pk.name, explanation: expl };
+      var queue = function () {   // several photos online: one after another in the upload bar
+        APP.ups.push({ schoolId: s.id, schoolName: s.name, photo: data, file: { name: pk.name || 'photo.jpg', type: 'image/jpeg', size: 1 }, explanation: expl, state: 'waiting', done: 0, tries: 0 });
+        upBar(); upNext();
+      };
+      if (offOn()) {   // v9.35: a photo is kept on this phone first
+        offSave('saveMedia', data, {
+          label: 'Photo · ' + s.name, okText: 'Photo uploaded ✓', failText: 'The photo was not uploaded',
+          apply: function () { if (APP.school === s) redraw(['mediabox'], true); },
+          done: function (res) { s.media = s.media || []; if (res.item) s.media.unshift(res.item); if (APP.school === s) redraw(['mediabox'], true); }
+        }, queue);
+      } else queue();
+    });
+    redraw(['mediabox'], true);
+  });
+  function sendOnePhoto(picked, expl, btn) {
+    btn.disabled = true; btn.textContent = 'Uploading…';
     apiCall('saveMedia', { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: expl }).then(function (res) {
       btn.disabled = false; btn.textContent = 'Upload';
       if (!res.ok && res.netErr) {   // v9.34.1: no signal: the photo waits in the upload bar and goes by itself when the signal returns
@@ -1743,7 +1777,7 @@ function wireMedia() {
       if (res.item) s.media.unshift(res.item);
       toast('Uploaded. Thank you!'); redraw(['mediabox']);
     });
-  });
+  }
 }
 function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
 /* ===== END P5.8 ===== */
