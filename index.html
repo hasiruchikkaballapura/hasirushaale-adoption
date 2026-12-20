@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School adoption</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-20 v9.34.2">
+<meta name="app-version" content="2026-12-20 v9.35">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -533,7 +533,9 @@ function saveBar(text, retry, hideAfter) {
 // and on Android also by the offline helper sw.js while the app is closed). Each item has its own ID (itemId):
 // the server saves an ID only once, so an item sent twice is never saved twice.
 // Off: nothing here runs, except sending items that are still waiting from before.
-var OB_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1 };
+var OB_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1, saveMedia: 1, uploadA4: 1 };
+// v9.35 step 2: videos, voice notes and files wait on the phone as 'upload' items (the file itself is kept in IndexedDB)
+// and go through the upload bar (P5.10: straight to Drive in 8 MB pieces) when there is signal.
 var OB = { db: null, busy: false, cbs: {}, list: [], had: false, timer: 0, okT: 0 };
 function offOn() { return !!(APP.settings && APP.settings.offline === 'On' && window.indexedDB); }
 function obDb() {
@@ -585,6 +587,36 @@ function offSave(action, data, o, fallback) {
     return { ok: false, error: 'Could not keep it on this phone.' };
   });
 }
+// v9.35: a video or file kept on the phone goes into the upload bar (once per opening of the app)
+function obStartUpload(it) {
+  OB.upq = OB.upq || {};
+  if (OB.upq[it.id] || !it.blob) return;
+  OB.upq[it.id] = 1;
+  var f = it.blob;
+  try { if (!f.name) f = new File([it.blob], it.name || 'file', { type: it.type || 'application/octet-stream' }); } catch (e) { }
+  uploadQueue({ schoolId: it.data.schoolId, schoolName: it.label.replace(/^[^·]*· /, ''), file: f, explanation: it.data.explanation || '', obId: it.id, madeAt: it.madeAt });
+}
+// v9.35: keeps a video or file on this phone (when it fits) and sends it when there is signal
+function obKeepFile(s, file, expl, fallback) {
+  var keep = function () {
+    var it = { id: newItemId(), v: 1, email: myEmail(), action: 'upload', data: { schoolId: s.id, explanation: expl }, madeAt: Date.now(),
+               label: (/^video/.test(file.type) ? 'Video' : /^audio/.test(file.type) ? 'Voice note' : 'File') + ' · ' + s.name,
+               schoolId: String(s.id), state: 'waiting', err: '', blob: file, name: file.name, type: file.type, size: file.size };
+    return obPut(it).then(function () {
+      try { localStorage.setItem('hs_ob_used', '1'); } catch (e) { }
+      OB.list.push(it); obMark(); redraw(['mediabox'], true);
+      saveBar('Saved on this phone · will upload when online', '', 4000); obTip();
+      obStartUpload(it);
+    }, fallback);
+  };
+  if (navigator.storage && navigator.storage.estimate) {
+    navigator.storage.estimate().then(function (e) {
+      if (e && e.quota && e.quota - (e.usage || 0) < file.size + 20 * 1048576) { toast('Not enough space on this phone to keep it. It will upload now (needs internet).'); fallback(); }
+      else keep();
+    }, keep);
+  } else keep();
+}
+function obSize() { return OB.list.reduce(function (n, x) { return n + (x.size || (x.data && x.data.data ? x.data.data.length * 0.75 : 0) + (x.data && x.data.files ? x.data.files.reduce(function (m, f) { return m + String(f.data || '').length * 0.75; }, 0) : 0)); }, 0); }
 function obWaitingN() { return OB.list.filter(function (x) { return x.state !== 'failed'; }).length; }
 function obList() { return obAll().then(function (l) { OB.list = l; obMark(); return l; }, function () { OB.list = []; return []; }); }
 // Items still waiting for one school (to show "Saved on this phone" on its page)
@@ -601,7 +633,8 @@ function obFlush() {
       var it = list[i];
       if (!it) return null;
       if (it.state === 'failed') return next(i + 1);
-      return apiSend(Object.assign({}, it.data, { action: it.action, itemId: it.id, madeAt: it.madeAt }), false, 0, it.action === 'saveVisit' ? 90000 : 45000).then(function (res) {
+      if (it.action === 'upload') { obStartUpload(it); return next(i + 1); }   // v9.35: a video or file: the upload bar sends it
+      return apiSend(Object.assign({}, it.data, { action: it.action, itemId: it.id, madeAt: it.madeAt }), false, 0, /^(saveVisit|uploadA4|saveMedia)$/.test(it.action) ? 120000 : 45000).then(function (res) {
         if (res && res.ok) return obDel(it.id).then(function () { obDone(it, res); return next(i + 1); });
         if (!res || res.netErr || res.busy) return null;   // no signal (or the server is busy): try again later
         it.state = 'failed'; it.err = res.error || 'Not saved.';
@@ -673,7 +706,8 @@ function obPanel() {
     return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send') + '</div>' +
       (it.state === 'failed' ? '<div style="margin-top:6px"><button class="btn sm primary" type="button" data-obretry="' + esc(it.id) + '">Try again</button> <button class="btn sm" type="button" data-obdrop="' + esc(it.id) + '">Remove</button></div>' : '') + '</div>';
   }).join('');
-  m.innerHTML = '<div class="map-note card" style="max-height:90vh;overflow:auto"><h3>Saved on this phone</h3><p class="small">These are sent by themselves when there is internet. Until then they are only on this phone: do not sign out, clear Chrome data or change phones.</p>' +
+  var sz = obSize();
+  m.innerHTML = '<div class="map-note card" style="max-height:90vh;overflow:auto"><h3>Saved on this phone</h3><p class="small">' + (sz > 1048576 ? 'About ' + (sz / 1048576).toFixed(sz < 10485760 ? 1 : 0) + ' MB waiting. ' : '') + 'These are sent by themselves when there is internet. Until then they are only on this phone: do not sign out, clear Chrome data or change phones.</p>' +
     (rows || '<p class="small">Nothing is waiting. All sent ✓</p>') +
     '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary" type="button" id="obsend">Send now</button><button class="btn" type="button" id="obclose">Close</button></div><div id="obmsg"></div></div>';
   document.body.appendChild(m);
@@ -694,7 +728,9 @@ function obPanel() {
   Array.prototype.forEach.call(m.querySelectorAll('[data-obdrop]'), function (b) {
     b.addEventListener('click', function () {
       if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again: it is lost'; return; }
-      obDel(b.dataset.obdrop).then(obList).then(function () { obPanel(); });
+      var id = b.dataset.obdrop;
+      APP.ups = APP.ups.filter(function (j) { return j.obId !== id; }); upBar();   // v9.35
+      obDel(id).then(obList).then(function () { obPanel(); redraw(['mediabox'], true); });
     });
   });
 }
@@ -720,6 +756,7 @@ function offlineSetup(res) {
   var on = res.settings && res.settings.offline === 'On';
   if (on) {
     navigator.serviceWorker.register('sw.js').catch(function () { });
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { }); } catch (e) { }   // v9.35: keep waiting photos and videos safe
     // an old copy of the page while the server already has a newer version: load the new page once
     if (res.version && navigator.serviceWorker.controller && verNum(res.version) > verNum(pageVersion())) {
       var key = 'hs_rl_' + res.version, done = false;
@@ -1329,6 +1366,10 @@ function formBox(s) {
     '<div class="thumbs" id="a4thumbs"></div>' +
     '<label class="f" style="margin-top:8px">Note for the office (optional)<input type="text" id="a4note" data-keep="a4.note" placeholder="For example: photo 2 is the back side"></label>' +
     '<div id="a4msg"></div><button class="btn primary" id="a4send" type="button" style="margin-top:10px">Upload</button>';
+  obFor(s.id, 'uploadA4').forEach(function (it) {   // v9.35
+    h += '<div class="msg ' + (it.state === 'failed' ? 'bad' : 'warn') + '" style="margin-top:10px">A4 form of ' + esc(niceDate(it.data.visitDate)) + ' (' + it.data.files.length + ' photo' + (it.data.files.length === 1 ? '' : 's') + '): ' +
+      (it.state === 'failed' ? 'not uploaded (' + esc(it.err) + '). Tap the red mark at the top.' : 'saved on this phone, will upload when online.') + '</div>';
+  });
   if (s.a4 && s.a4.length) {
     h += '<p class="small" style="margin:14px 0 4px"><b>Uploaded for this school</b></p>' + s.a4.map(function (u) {
       return '<div class="list-row">' + esc(u.visitDate) + ' · ' + u.files + ' file' + (u.files === 1 ? '' : 's') + ' · ' + esc(u.by) + ' ' +
@@ -1370,6 +1411,20 @@ function wireForm() {
     var msg = document.getElementById('a4msg'), btn = this, date = document.getElementById('a4date').value;
     if (!date) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose the date of the visit.</div>'; return; }
     if (!APP.a4files.length) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose at least one photo of the filled form.</div>'; return; }
+    if (offOn()) {   // v9.35: the A4 photos are kept on this phone first
+      var a4data = { schoolId: s.id, visitDate: date, note: document.getElementById('a4note').value, files: APP.a4files };
+      offSave('uploadA4', a4data, {
+        label: 'A4 form · ' + s.name, okText: WORDS.formDone, failText: 'The A4 form was not uploaded',
+        apply: function () { APP.a4files = []; keepClear('a4'); if (APP.school === s) redraw(['formbox']); },
+        done: function (res) {
+          s.a4 = s.a4 || [];
+          s.a4.unshift({ visitDate: niceDate(date), files: res.files, by: APP.me.email, entered: false, id: res.id, links: res.links || [] });
+          if (!s.lastVisit || date > s.lastVisit) s.lastVisit = date;
+          if (APP.school === s) redraw(['formbox']);
+        }
+      }, function () { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Could not keep the photos on this phone. Please try again.</div>'; });
+      return;
+    }
     btn.disabled = true; btn.textContent = 'Uploading…';
     apiCall('uploadA4', { schoolId: s.id, visitDate: date, note: document.getElementById('a4note').value, files: APP.a4files })
       .then(function (res) {
@@ -1626,6 +1681,14 @@ function mediaBox(s) {
     '<div id="mpick" hidden><div class="small" id="mname" style="margin-top:8px"></div>' +
     '<label class="f" style="margin-top:6px">What is it? (optional)<input type="text" id="mexpl" placeholder="For example: students watering the saplings"></label>' +
     '<div id="mmsg"></div><button class="btn primary" type="button" id="msend" style="margin-top:8px">Upload</button></div>';
+  var wm = obFor(s.id, 'saveMedia').concat(obFor(s.id, 'upload'));   // v9.35
+  if (wm.length) {
+    h += '<p class="small" style="margin:14px 0 4px"><b>Saved on this phone</b></p>' + wm.map(function (it) {
+      return '<div class="list-row">' + esc(it.label.split(' · ')[0]) + (it.size ? ' (' + mb(it.size) + ')' : '') + ' · ' +
+        (it.state === 'failed' ? '<span style="color:var(--bad)">not uploaded: ' + esc(it.err) + '</span>' : 'will upload when online') +
+        (it.data && it.data.explanation ? '<div class="small">' + esc(it.data.explanation) + '</div>' : '') + '</div>';
+    }).join('');
+  }
   if (s.media && s.media.length) {
     h += '<p class="small" style="margin:14px 0 4px"><b>Shared for this school</b></p>' + s.media.map(function (m) {
       return '<div class="list-row">' + esc(m.date) + ' · ' + esc(m.kind) + ' · <a class="link" href="' + esc(m.link) + '" target="_blank" rel="noopener">Open</a>' +
@@ -1650,11 +1713,21 @@ function wireMedia() {
   document.getElementById('msend').addEventListener('click', function () {
     var expl = document.getElementById('mexpl').value;
     if (raw) {   // v9.32: videos, audio and files go in the background, straight to Drive
-      uploadQueue({ schoolId: s.id, schoolName: s.name, file: raw, explanation: expl });
-      redraw(['mediabox'], true);
+      var direct = function () { uploadQueue({ schoolId: s.id, schoolName: s.name, file: raw, explanation: expl }); redraw(['mediabox'], true); };
+      if (offOn()) { obKeepFile(s, raw, expl, direct); return; }   // v9.35: kept on this phone first
+      direct();
       return;
     }
     if (!picked) return;
+    if (offOn()) {   // v9.35: a photo is kept on this phone first
+      var pk = picked;
+      offSave('saveMedia', { schoolId: s.id, data: pk.data, type: pk.type, name: pk.name, explanation: expl }, {
+        label: 'Photo · ' + s.name, okText: 'Photo uploaded ✓', failText: 'The photo was not uploaded',
+        apply: function () { if (APP.school === s) redraw(['mediabox'], true); },
+        done: function (res) { s.media = s.media || []; if (res.item) s.media.unshift(res.item); if (APP.school === s) redraw(['mediabox'], true); }
+      }, function () { document.getElementById('mmsg').innerHTML = '<div class="msg bad">Could not keep the photo on this phone. Please try again.</div>'; });
+      return;
+    }
     var btn = this; btn.disabled = true; btn.textContent = 'Uploading…';
     apiCall('saveMedia', { schoolId: s.id, data: picked.data, type: picked.type, name: picked.name, explanation: expl }).then(function (res) {
       btn.disabled = false; btn.textContent = 'Upload';
@@ -1698,8 +1771,12 @@ function upNext() {
       if (APP.school && String(APP.school.id) === String(j.schoolId)) { APP.school.media = APP.school.media || []; if (res.item) APP.school.media.unshift(res.item); redraw(['mediabox'], true); }
       saveBar((res.item && res.item.kind || 'File') + ' uploaded ✓ ' + j.file.name, '', 3500);
       APP.ups = APP.ups.filter(function (x) { return x !== j; });
+      if (j.obId) { var oid = j.obId; obDel(oid).then(function () { OB.list = OB.list.filter(function (x) { return x.id !== oid; }); obMark(); OB.refresh = OB.refresh || {}; OB.refresh[String(j.schoolId)] = 1; obRefreshCopies(); redraw(['mediabox'], true); }); }   // v9.35
     } else {
       j.state = 'failed'; j.error = (res && res.error) || 'The upload stopped.'; upBar();
+      if (j.obId && !(res && (res.netErr || /internet|connection|reach|signal/i.test(j.error)))) {   // v9.35: refused (not a signal problem): marked on the phone too
+        OB.list.forEach(function (x) { if (x.id === j.obId) { x.state = 'failed'; x.err = j.error; obPut(x); } }); obMark();
+      }
     }
     upNext();
   });
@@ -1723,7 +1800,7 @@ function upDirect(j) {
   return begin.then(function (r) {
     if (!r.ok) return r;
     return upPieces(j).then(function (fileId) {
-      return apiCall('uploadDone', { schoolId: j.schoolId, fileId: fileId, ticket: j.slot.ticket, explanation: j.explanation });
+      return apiCall('uploadDone', { schoolId: j.schoolId, fileId: fileId, ticket: j.slot.ticket, explanation: j.explanation, itemId: j.obId || undefined, madeAt: j.madeAt || undefined });
     }, function (err) {
       if (err === 'cors' && !j.reached) {   // Drive cannot be reached straight from this browser: use the old way
         if (navigator.onLine === false) return { ok: false, error: 'No internet just now. Tap Try again when the signal is back.' };
@@ -1784,7 +1861,7 @@ function upOld(j) {
       x.upload.onprogress = function (e) { j.now = Math.round((e.loaded / (e.total || 1)) * j.file.size); upBar(); };
       x.onload = function () { try { resolve(JSON.parse(x.responseText)); } catch (e) { resolve({ ok: false, error: 'The server is busy. Please try again.' }); } };
       x.onerror = function () { resolve({ ok: false, error: 'The connection was lost.' }); };
-      x.send(JSON.stringify({ action: 'saveMedia', token: APP.token, schoolId: j.schoolId, data: fr.result, type: j.file.type, name: j.file.name, explanation: j.explanation }));
+      x.send(JSON.stringify({ action: 'saveMedia', token: APP.token, schoolId: j.schoolId, data: fr.result, type: j.file.type, name: j.file.name, explanation: j.explanation, itemId: j.obId || undefined, madeAt: j.madeAt || undefined }));
     };
     fr.onerror = function () { resolve({ ok: false, error: 'Could not read the file.' }); };
     fr.readAsDataURL(j.file);

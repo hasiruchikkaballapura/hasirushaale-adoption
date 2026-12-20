@@ -1,4 +1,4 @@
-// Hasiru Shaale · offline helper (v9.34, v9.34.1)
+// Hasiru Shaale · offline helper (v9.34 – v9.35)
 // Lets the app open without internet: keeps a copy of the page and its own files on the phone.
 // The page itself is always asked from the internet first (so a new version arrives at once);
 // the phone's copy is used only when there is no answer within a few seconds.
@@ -81,7 +81,7 @@ function obStore(db, mode, fn) {
 function sendWaiting() {
   return obOpen().then(function (db) {
     return obStore(db, 'readonly', function (st) { return st.getAll(); }).then(function (list) {
-      list = (list || []).filter(function (x) { return x.state !== 'failed' && x.tok && x.url; }).sort(function (a, b) { return a.madeAt - b.madeAt; });
+      list = (list || []).filter(function (x) { return x.state !== 'failed' && x.tok && x.url && x.action !== 'upload'; })   /* v9.35: videos/files: the open app uploads them */.sort(function (a, b) { return a.madeAt - b.madeAt; });
       var i = 0, sent = 0;
       var next = function () {
         var it = list[i++];

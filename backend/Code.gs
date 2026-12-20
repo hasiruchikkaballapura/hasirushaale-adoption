@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-20 v9.34.2';
+var APP_VERSION = '2026-12-20 v9.35';
 // ===== END 0.0 =====
 
 
@@ -2546,15 +2546,15 @@ function saveMedia_(person, req) {
   var type = String(req.type || 'application/octet-stream');
   var kind = /^image/.test(type) ? 'Photo' : /^audio/.test(type) ? 'Audio' : /^video/.test(type) ? 'Video' : 'File';
   var ext = (String(req.name || '').match(/\.[A-Za-z0-9]{2,5}$/) || [kind === 'Photo' ? '.jpg' : ''])[0];
-  var name = 'Media_' + s.id + '_' + s.udise + '_' + Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd_HHmmss') + '_' + kind + ext;
+  var name = 'Media_' + s.id + '_' + s.udise + '_' + Utilities.formatDate(when_(req), TIME_ZONE, 'yyyy-MM-dd_HHmmss') + '_' + kind + ext;
   var file = folder_(PROP.FOLDER_MEDIA).createFile(Utilities.newBlob(bytes, type, name));
   file.setDescription(kind + ' for school ' + s.id + ' ' + s.name + ', by ' + person.email + (req.explanation ? ': ' + req.explanation : ''));
   append_(tab_('Media'), [{
-    'Media ID': 'M-' + stamp_() + '-' + s.id, 'School ID': s.id, 'Date': now_(),
+    'Media ID': 'M-' + stamp_() + '-' + s.id, 'School ID': s.id, 'Date': when_(req),
     'File name': name, 'Kind': kind, 'File link': file.getUrl(), 'Explanation': String(req.explanation || '').slice(0, 1000), 'By': person.email
   }]);
   log_(person.email, 'Media saved', 'School ' + s.id + ' ' + kind);
-  return { ok: true, item: { date: ist_(new Date(), 'd MMM yyyy'), kind: kind, link: file.getUrl(), explanation: String(req.explanation || '').slice(0, 1000), by: person.email } };
+  return { ok: true, item: { date: ist_(when_(req), 'd MMM yyyy'), kind: kind, link: file.getUrl(), explanation: String(req.explanation || '').slice(0, 1000), by: person.email } };
 }
 // ===== END 75.1 =====
 
@@ -2600,11 +2600,11 @@ function uploadDone_(person, req) {
   if (file.getName() !== t.name) throw new Error('The uploaded file does not match. Please upload it again.');
   var s = openSchool_(person, t.sid), link = file.getUrl(), expl = String(req.explanation || '').slice(0, 1000);
   append_(tab_('Media'), [{
-    'Media ID': 'M-' + stamp_() + '-' + s.id, 'School ID': s.id, 'Date': now_(),
+    'Media ID': 'M-' + stamp_() + '-' + s.id, 'School ID': s.id, 'Date': when_(req),
     'File name': t.name, 'Kind': t.kind, 'File link': link, 'Explanation': expl, 'By': person.email
   }]);
   log_(person.email, 'Media saved', 'School ' + s.id + ' ' + t.kind + ' (direct upload)');
-  return { ok: true, item: { date: ist_(new Date(), 'd MMM yyyy'), kind: t.kind, link: link, explanation: expl, by: person.email } };
+  return { ok: true, item: { date: ist_(when_(req), 'd MMM yyyy'), kind: t.kind, link: link, explanation: expl, by: person.email } };
 }
 // ===== END 75.3 =====
 
@@ -3326,7 +3326,7 @@ var CACHE_ANSWER_SECONDS = 300;
 // v9.34: saves that may come from a phone's waiting line (made without internet, sent later).
 // Each carries its own Client ID; the server saves an ID only once (Log tab, column "Client ID"),
 // so an item sent twice (the answer was lost on a weak signal) is never saved twice.
-var OUTBOX_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1 };
+var OUTBOX_ACTIONS = { saveVisit: 1, saveFrontPhoto: 1, saveLocation: 1, saveBook: 1, saveCall: 1, addRemark: 1, saveMedia: 1, uploadA4: 1, uploadDone: 1 };   // v9.35: photos, A4 photos, videos
 function outboxSave_(person, req) {
   var id = String(req.itemId || '');
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new Error('This saved item has a wrong ID.');
