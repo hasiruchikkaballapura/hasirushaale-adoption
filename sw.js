@@ -6,7 +6,7 @@
 // switched Off, index.html removes it again. Emergency: replace this whole file with sw-off.js.
 // On Android it also sends the saves waiting on the phone (IndexedDB 'hs-outbox') when the signal
 // returns, even if the app is closed (Background Sync).
-var CACHE = 'hs-offline-1';
+var CACHE = 'hs-offline-2';   // v9.35.3: new ToolKit PDF (22 Dec)
 var FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './a4-visit-form.pdf', './school-visit-guide.pdf'];
 
 self.addEventListener('install', function (e) {
