@@ -74,10 +74,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Hasiru Shaale · School adoption</title>
+<title>Hasiru Shaale · School visits</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-24 v9.35.4">
+<meta name="app-version" content="2026-12-24 v9.35.5">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -329,7 +329,7 @@ a.school-btn { text-decoration: none; box-sizing: border-box; }   /* v9.19: a re
 <header class="top" id="top" hidden>
   <div class="top-in">
     <div class="top-row">
-      <div><div class="brand">Hasiru Shaale · Phase 2</div><div class="title">School adoption</div></div>
+      <div><div class="brand">Hasiru Shaale · Phase 2</div><div class="title">School visits</div></div>
       <nav class="fl-strip" id="flstrip" aria-label="How Hasiru Shaale works"></nav>
       <div class="who"><div id="who-name"></div><button class="link" id="signout" type="button">Sign out</button><div><button class="obmark" id="obmark" type="button" hidden></button></div></div>
     </div>
@@ -787,7 +787,7 @@ function showSignIn(message) {
   document.getElementById('top').hidden = true;
   try { document.getElementById('flbox').hidden = true; } catch (e) { }
   setMain('<div class="signin-box"><div class="card">' +
-    '<div class="brand">Hasiru Shaale · Phase 2</div><h2>School adoption</h2>' +
+    '<div class="brand">Hasiru Shaale · Phase 2</div><h2>School visits</h2>' +
     '<p class="small">Sign in with the Google account of the email you gave in the volunteer sign-up form.</p>' +
     (message ? '<div class="msg bad" style="margin-top:12px">' + esc(message) + '</div>' : '') +
     '<div id="gbtn"></div>' +
@@ -2437,6 +2437,7 @@ function screenVolunteers() {
          '<select id="vshow"><option value="">Everyone</option><option value="none">No schools yet</option><option value="with">With schools</option><option value="visited">Visited a school</option><option value="notvisited">Has schools, none visited yet</option>' +
          (isAdmin ? '<option value="nocoord">No coordinator</option><option value="check">Email to check</option><option value="inactive">Inactive</option><option value="coords">Coordinators and admins</option>' : '') + '</select>' +
          '<label class="small" style="display:inline-flex;gap:6px;align-items:center">Available on <input type="date" id="vdate" value="' + esc(APP.volDate || '') + '"></label>' +   // v9.19
+         '<button class="btn sm" type="button" id="vdateclear"' + (APP.volDate ? '' : ' hidden') + '>✕ Clear date</button>' +   // v9.35.5: phones have no clear in the date picker
          (isAdmin ? '<button class="btn sm" id="vrefresh" type="button">Refresh volunteers from the sign-up form</button>' : '') + '</div>';
     if (isAdmin) h += '<div class="bar" id="vbulk"><span class="small" id="vbcount">0 chosen</span>' +
       '<select id="vbcoord"><option value="">Give to coordinator…</option>' + coordOptions() + '</select>' +
@@ -2446,7 +2447,8 @@ function screenVolunteers() {
     wrap.innerHTML = h;
     document.getElementById('vq').addEventListener('input', drawVolunteers);
     document.getElementById('vshow').addEventListener('change', drawVolunteers);
-    document.getElementById('vdate').addEventListener('change', function () { APP.volDate = this.value; drawVolunteers(); });
+    document.getElementById('vdate').addEventListener('change', function () { APP.volDate = this.value; document.getElementById('vdateclear').hidden = !this.value; drawVolunteers(); });
+    document.getElementById('vdateclear').addEventListener('click', function () { APP.volDate = ''; document.getElementById('vdate').value = ''; this.hidden = true; drawVolunteers(); });
     if (isAdmin) {
       document.getElementById('vrefresh').addEventListener('click', function (ev) {
         ev.target.disabled = true; ev.target.textContent = 'Refreshing…';
