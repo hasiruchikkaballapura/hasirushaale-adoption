@@ -119,7 +119,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-22 v9.35.3';
+var APP_VERSION = '2026-12-24 v9.35.4';
 // ===== END 0.0 =====
 
 
@@ -570,7 +570,7 @@ function schoolDataBase_() {
       firstVolPhone: String(clean_(get_(r, 'Volunteer Number'))),   // v9.9: added by hand to School Data (blank if the column is not there)
       group: group,
       groupNo: num_(group.replace(/\D/g, '')),
-      caution: /not ready/i.test(activity) || /merged/i.test(schoolStatus)
+      caution: /not ready|not done/i.test(activity) || /merged/i.test(schoolStatus)   // v9.35.4: "Not Done" = Phase 1 not done yet
     };
   }).filter(function (s) { return s.id !== null && !/not\s*found/i.test(s.status); });   // v9.17: Status "Not found" in School Data hides the school
   cachePutBig_(key, list, SCHOOL_CACHE_SECONDS);
@@ -1018,7 +1018,7 @@ function groupList_(f, person) {
 // ===== START 30.2 Give schools to a person =====
 // Admin: any school to anyone in the Vol tab (a school that is already given moves to the new person).
 // Coordinator: only free schools, only to their own volunteers (or to themselves).
-// Nothing else is blocked: "Not ready", "Merged" and "Not willing" schools only show a caution on the page.
+// Nothing else is blocked: "Not ready", "Not Done", "Merged" and "Not willing" schools only show a caution on the page.
 function assignSchools_(person, req) {
   need_(person, 'Coordinator');
   var to = email_(req.to);
