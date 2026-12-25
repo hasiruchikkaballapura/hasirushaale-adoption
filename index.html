@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School visits</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-24 v9.35.5">
+<meta name="app-version" content="2026-12-25 v9.36">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -204,6 +204,28 @@ tr.click:hover td { background: var(--surface-2); }
 .msg { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
 .msg.bad { background: var(--bad-soft); color: var(--bad); }
 .msg.warn { background: var(--warn-soft); color: var(--warn); }
+/* v9.36 Daily tracker */
+.trk-mode { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--accent); border-radius: 10px; overflow: hidden; margin-bottom: 10px; }
+.trk-mode button { font: inherit; font-weight: 700; min-height: 46px; border: 0; background: var(--surface); color: var(--accent); cursor: pointer; }
+.trk-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.trk-team { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+.trk-team h4 { margin: 0; font-size: 17px; }
+.trk-head { padding: 12px 14px 8px; }
+.trk-team.warnbox { background: var(--warn-soft); border-color: var(--warn); padding: 12px 14px; }
+.trk-none { padding: 8px 14px; }
+.trk-row { display: flex; gap: 12px; align-items: center; min-height: 56px; padding: 8px 14px; border-top: 1px solid var(--line); cursor: pointer; }
+.trk-row.on { background: var(--accent-soft); }
+.trk-row input, .trk-pp input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+.trk-txt { flex: 1; min-width: 0; } .trk-txt b, .trk-txt .small { display: block; }
+.trk-tag { font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 99px; white-space: nowrap; background: var(--surface-2); color: var(--muted); }
+.trk-tag.top { background: var(--accent); color: var(--accent-ink); } .trk-tag.good { background: var(--accent-soft); color: var(--accent); } .trk-tag.warn { background: var(--warn-soft); color: var(--warn); }
+.trk-people { border-top: 1px solid var(--line); padding: 10px 14px 12px; background: var(--surface-2); }
+.trk-pp { display: flex; flex-wrap: wrap; column-gap: 20px; } .trk-pp label { display: flex; gap: 8px; align-items: center; min-height: 44px; cursor: pointer; }
+.trk-oth { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .trk-oth > span:last-child { display: flex; align-items: center; gap: 6px; }
+.trk-oth .btn { width: 44px; height: 44px; padding: 0; font-size: 20px; } .trk-oth b { min-width: 28px; text-align: center; }
+.trk-foot { position: sticky; bottom: 0; background: var(--bg, var(--surface)); border-top: 2px solid var(--accent); padding: 8px 0 10px; margin-top: 12px; }
+.trk-sums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.trk-sums .tile { padding: 6px 10px; } .trk-sums .tile .n { font-size: 22px; } .trk-sums .tile .l { font-size: 12px; }
 .msg.good { background: var(--accent-soft); color: var(--accent); }
 .signin-box { max-width: 460px; margin: 40px auto; text-align: center; }
 .signin-box .card { padding: 28px 22px; }
@@ -355,7 +377,7 @@ var CONFIG = {
 // v9.30: reads asked for at the same moment travel together in one request ("batch"),
 // and a request that fails because Google is busy is tried again quietly (twice, after 1.5 s and 3 s).
 var READS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1,
-  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1, tracker: 1, report: 1 };
 var BUSY_RE = /too many|simultaneous|service invoked|try again later|rate limit|exceeded maximum execution|server error|busy/i;
 // v9.31: screens open from the last copy kept on this phone (per signed-in person), while the newest
 // answer is asked for in the background; if it differs, the screen is drawn again quietly.
@@ -4011,14 +4033,286 @@ function screenFaqs() {
 }
 /* ===== END P9.1 ===== */
 
+/* ===== START P8.9 Daily tracker and reports (v9.36) ===== */
+// Coordinators (and admins, for any coordinator) tick in the morning the schools their volunteers will
+// visit and who is going, and in the evening the schools reached and who went. The app counts everything.
+// Reports (Morning, Evening, Saturday): admins copy the "Ready to post" text; coordinators only see them.
+var SAPG = ['25+', '20–24', '10–19', '1–9', 'Only seeds', 'No count recorded'];
+function sapG(s) { var n = s.saplings || 0; return n >= 25 ? '25+' : n >= 20 ? '20–24' : n >= 10 ? '10–19' : n >= 1 ? '1–9' : (s.seeds || 0) > 0 ? 'Only seeds' : 'No count recorded'; }
+function dayLong(iso) {
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return iso || '';
+  var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()] + ', ' + d.getDate() + ' ' + ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][d.getMonth()];
+}
+function dayShort(iso) {
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return iso || '';
+  var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' ' + d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+}
+function isoAdd(iso, n) { var p = iso.split('-'); return isoDay(new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n, 12)); }
+var TRK = { date: '', coord: '', mode: 'plan', all: false, extra: false, st: {}, res: null, dirty: false };
+function screenTracker() {
+  if (!TRK.date) TRK.date = todayIST();
+  if (!TRK.mode) TRK.mode = 'plan';
+  setMain(subTabs() + '<h2>Daily tracker</h2><div id="trk"><p class="small">Loading…</p></div>');
+  wireSubTabs();
+  loadTracker();
+}
+function loadTracker() {
+  var box = document.getElementById('trk'); if (!box) return;
+  box.innerHTML = '<p class="small">Loading…</p>';
+  apiCall('tracker', { date: TRK.date, coord: TRK.coord }).then(function (res) {
+    box = document.getElementById('trk'); if (!box) return;
+    if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
+    TRK.res = res; TRK.st = {}; TRK.dirty = false;
+    res.teams.forEach(function (t) {
+      var s = t.saved || {}, wentSaved = !!(s.went && s.went.length) || !!(s.pwent && s.pwent.length) || !!s.owent;
+      TRK.st[t.email] = { plan: (s.plan || []).slice(), went: wentSaved ? (s.went || []).slice() : t.schools.filter(function (x) { return x.form; }).map(function (x) { return x.id; }),
+        pplan: (s.pplan || []).slice(), pwent: (wentSaved ? s.pwent || [] : s.pplan || []).slice(), oplan: s.oplan || 0, owent: wentSaved ? s.owent || 0 : s.oplan || 0 };   // who went starts as who was going
+    });
+    drawTracker();
+  });
+}
+function trkTeamsShown() {
+  var res = TRK.res, plan = TRK.mode === 'plan';
+  return res.teams.filter(function (t) {
+    var st = TRK.st[t.email];
+    if (TRK.all) return true;
+    if (plan) return t.available || st.plan.length || st.pplan.length || st.oplan;
+    return st.plan.length || st.went.length || st.pwent.length || st.owent || (TRK.extra && t.available);
+  });
+}
+function drawTracker() {
+  var box = document.getElementById('trk'), res = TRK.res; if (!box || !res) return;
+  var plan = TRK.mode === 'plan', k = plan ? 'plan' : 'went', pk = plan ? 'pplan' : 'pwent', ok = plan ? 'oplan' : 'owent';
+  var isAdmin = APP.me.role === 'Admin';
+  var h = '<div class="filters">' +
+    (isAdmin ? '<select id="trkcoord" aria-label="Coordinator"><option value="">Choose a coordinator…</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (TRK.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
+    '<label class="small" style="display:inline-flex;gap:6px;align-items:center">Date <input type="date" id="trkdate" value="' + esc(TRK.date) + '" min="' + isoAdd(res.today, -14) + '" max="' + isoAdd(res.today, 7) + '"></label>' +
+    (TRK.date !== res.today ? '<button class="btn sm" type="button" id="trktoday">Today</button>' : '') + '</div>';
+  h += '<h3 style="margin:4px 0 10px">' + esc(dayLong(TRK.date)) + (res.coordName && isAdmin ? ' · ' + esc(res.coordName) : '') + '</h3>';
+  if (isAdmin && !res.coord) { box.innerHTML = h + '<p class="msg">Choose a coordinator to fill their plan or who went. Reports for everyone are in <a href="#admin/reports">Reports</a>.</p>'; wireTrackerTop(); return; }
+  h += '<div class="trk-mode" role="group" aria-label="Morning or evening"><button type="button" data-trkmode="plan" aria-pressed="' + plan + '">Morning: plan</button><button type="button" data-trkmode="went" aria-pressed="' + !plan + '">Evening: who went</button></div>';
+  h += '<p class="small">' + (plan ? 'Your volunteers who are available on this day. Tick the schools they will visit and who is going.' : 'The plan of the day. Tick the schools they reached and the people who went. Visit forms and A4 forms show here by themselves.') +
+    ' <label style="white-space:nowrap"><input type="checkbox" id="trkall"' + (TRK.all ? ' checked' : '') + '> Show all my volunteers</label></p>';
+  var shown = trkTeamsShown(), picked = [], people = {}, others = 0, teams = 0, allPlanned = 0, forms = 0, pend = 0;
+  if (!shown.length) h += '<p class="msg">' + (plan ? 'None of your volunteers marked this day as available. Tick "Show all my volunteers" if someone is going anyway.' : 'No plan was saved for this day. Tick "Show all my volunteers" to add who went.') + '</p>';
+  shown.forEach(function (t) {
+    var st = TRK.st[t.email];
+    if (!t.schools.length) {
+      h += '<section class="trk-team warnbox"><h4>' + esc(t.name) + '</h4><div class="small">' + (t.available ? 'Available on this day, but' : 'This volunteer') + ' has no schools yet. Give schools in Assignments first.</div></section>';
+      return;
+    }
+    var list = plan ? t.schools : t.schools.filter(function (s) { return TRK.extra || st.plan.indexOf(s.id) >= 0 || st.went.indexOf(s.id) >= 0 || s.form; });
+    var on = t.schools.filter(function (s) { return st[k].indexOf(s.id) >= 0; });
+    if (on.length) { teams++; st[pk].forEach(function (e) { people[e] = true; }); others += st[ok]; }
+    on.forEach(function (s) { picked.push(s); });
+    allPlanned += st.plan.length;
+    t.schools.forEach(function (s) { if (!plan && s.form) forms++; if (!plan && st.went.indexOf(s.id) >= 0 && !s.form) pend++; });
+    h += '<section class="trk-team" data-team="' + esc(t.email) + '"><div class="trk-head"><h4>' + esc(t.name) + '</h4><div class="small">' + esc(t.info || '') + (t.available ? '' : ' · not marked available') + '</div></div>';
+    if (!list.length) h += '<div class="small trk-none">No school in the plan. Tap "Add a school not in the plan" below if they went anyway.</div>';
+    list.forEach(function (s) {
+      var g = sapG(s), tick = st[k].indexOf(s.id) >= 0, tag, cls;
+      if (plan) { tag = g === 'Only seeds' || g === 'No count recorded' ? g : g + ' group'; cls = g === '25+' ? 'top' : ''; }
+      else if (s.form) { tag = 'Form received'; cls = 'good'; }
+      else if (tick) { tag = 'Form pending'; cls = 'warn'; }
+      else { tag = st.plan.indexOf(s.id) >= 0 ? 'Not visited' : 'Not in plan'; cls = 'grey'; }
+      h += '<label class="trk-row' + (tick ? ' on' : '') + '"><input type="checkbox" data-trks="' + s.id + '"' + (tick ? ' checked' : '') + '><span class="trk-txt"><b>' + esc(s.name) + '</b><span class="small">' + esc([s.taluk, s.village].filter(String).join(' · ')) + ' · ' + (s.saplings ? s.saplings + ' saplings' : s.seeds ? 'seeds' : 'no count') + (s.support ? ' · supporting' : '') + '</span></span><span class="trk-tag ' + cls + '">' + esc(tag) + '</span></label>';
+    });
+    if (on.length || (!plan && st.plan.length)) {
+      h += '<div class="trk-people"><div><b>' + (plan ? 'Who is going' : 'Who went') + '</b></div><div class="trk-pp">' + t.people.map(function (p) {
+        return '<label><input type="checkbox" data-trkp="' + esc(p.email) + '"' + (st[pk].indexOf(p.email) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>';
+      }).join('') + '</div><div class="trk-oth"><span>Others, not in the app</span><span><button type="button" class="btn" data-trko="-1" aria-label="One less">−</button><b>' + st[ok] + '</b><button type="button" class="btn" data-trko="1" aria-label="One more">+</button></span></div></div>';
+    }
+    h += '</section>';
+  });
+  if (!plan && shown.length) h += '<button type="button" class="btn" id="trkextra" style="width:100%">' + (TRK.extra ? 'Hide schools not in the plan' : 'Add a school not in the plan') + '</button>';
+  var by = SAPG.map(function (g) { return [g, picked.filter(function (s) { return sapG(s) === g; }).length]; }).filter(function (x) { return x[1]; }).map(function (x) { return x[0] + ': ' + x[1]; }).join(' · ');
+  var pn = Object.keys(people).length + others;
+  h += '<div class="trk-foot"><div class="trk-sums">' + (plan
+    ? tileS(picked.length, picked.length === 1 ? 'school' : 'schools') + tileS(teams, teams === 1 ? 'team' : 'teams') + tileS(pn, pn === 1 ? 'person' : 'people')
+    : tileS(picked.length, 'reached' + (allPlanned ? ' (' + allPlanned + ' planned)' : '')) + tileS(forms, 'forms received') + tileS(pn, 'people went')) + '</div>' +
+    '<p class="small" style="margin:6px 0">' + (plan ? (by || 'No school ticked yet.') : (pend ? pend + (pend === 1 ? ' form is' : ' forms are') + ' still pending. Remind the volunteer.' : 'No form is pending.')) +
+    (plan && res.planOn ? ' · Last saved ' + esc(res.planOn) : !plan && res.wentOn ? ' · Last saved ' + esc(res.wentOn) : '') + '</p>' +
+    '<button type="button" class="btn primary" id="trksave" style="width:100%;min-height:48px">' + (plan ? 'Save the plan' : 'Save who went') + '</button></div>';
+  box.innerHTML = h;
+  wireTrackerTop();
+  Array.prototype.forEach.call(box.querySelectorAll('[data-trkmode]'), function (b) { b.addEventListener('click', function () { if (TRK.mode === b.dataset.trkmode) return; TRK.mode = b.dataset.trkmode; TRK.extra = false; drawTracker(); }); });
+  var all = document.getElementById('trkall'); if (all) all.addEventListener('change', function () { TRK.all = all.checked; drawTracker(); });
+  var ex = document.getElementById('trkextra'); if (ex) ex.addEventListener('click', function () { TRK.extra = !TRK.extra; drawTracker(); });
+  Array.prototype.forEach.call(box.querySelectorAll('.trk-team[data-team]'), function (sec) {
+    var st = TRK.st[sec.dataset.team];
+    Array.prototype.forEach.call(sec.querySelectorAll('[data-trks]'), function (c) {
+      c.addEventListener('change', function () {
+        var id = Number(c.dataset.trks), a = st[k], i = a.indexOf(id);
+        if (c.checked && i < 0) a.push(id); if (!c.checked && i >= 0) a.splice(i, 1);
+        if (c.checked && a.length === 1 && !st[pk].length) st[pk].push(sec.dataset.team);   // the volunteer is ticked as going at the first school
+        TRK.dirty = true; var y = window.scrollY; drawTracker(); window.scrollTo(0, y);
+      });
+    });
+    Array.prototype.forEach.call(sec.querySelectorAll('[data-trkp]'), function (c) {
+      c.addEventListener('change', function () { var a = st[pk], i = a.indexOf(c.dataset.trkp); if (c.checked && i < 0) a.push(c.dataset.trkp); if (!c.checked && i >= 0) a.splice(i, 1); TRK.dirty = true; var y = window.scrollY; drawTracker(); window.scrollTo(0, y); });
+    });
+    Array.prototype.forEach.call(sec.querySelectorAll('[data-trko]'), function (b) {
+      b.addEventListener('click', function () { st[ok] = Math.max(0, Math.min(99, st[ok] + Number(b.dataset.trko))); TRK.dirty = true; var y = window.scrollY; drawTracker(); window.scrollTo(0, y); });
+    });
+  });
+  var sv = document.getElementById('trksave');
+  if (sv) sv.addEventListener('click', function () {
+    sv.disabled = true; sv.textContent = 'Saving…';
+    var teams = res.teams.map(function (t) { var st = TRK.st[t.email]; return { vol: t.email, plan: st.plan, went: st.went, pplan: st.pplan, pwent: st.pwent, oplan: st.oplan, owent: st.owent }; })
+      .filter(function (t) { return t.plan.length || t.went.length || t.pplan.length || t.pwent.length || t.oplan || t.owent || (res.teams.filter(function (x) { return x.email === t.vol; })[0] || {}).saved; });
+    apiCall('trackerSave', { date: TRK.date, coord: TRK.coord, mode: TRK.mode, teams: teams }).then(function (r) {
+      if (!r.ok) { sv.disabled = false; sv.textContent = plan ? 'Save the plan' : 'Save who went'; toast(r.error); return; }
+      TRK.dirty = false; toast(plan ? 'Plan saved.' : 'Saved who went.'); loadTracker();
+    });
+  });
+}
+function tileS(n, l) { return '<div class="tile"><div class="n">' + n + '</div><div class="l">' + l + '</div></div>'; }
+function wireTrackerTop() {
+  var leave = function () { return !TRK.dirty || confirm('Your ticks are not saved yet. Leave them?'); };
+  var d = document.getElementById('trkdate');
+  if (d) d.addEventListener('change', function () { if (!d.value) return; if (!leave()) { d.value = TRK.date; return; } TRK.date = d.value; loadTracker(); });
+  var t = document.getElementById('trktoday'); if (t) t.addEventListener('click', function () { if (!leave()) return; TRK.date = todayIST(); loadTracker(); });
+  var c = document.getElementById('trkcoord'); if (c) c.addEventListener('change', function () { if (!leave()) { c.value = TRK.coord; return; } TRK.coord = c.value; loadTracker(); });
+}
+
+// ---- Reports
+var REP = { kind: '', date: '', day: 'all' };
+function screenReports() {
+  if (!REP.date) REP.date = todayIST();
+  if (!REP.kind) { var hr = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date())); REP.kind = hr < 13 ? 'morning' : 'evening'; }
+  setMain(subTabs() + '<h2>Reports</h2><div id="rep"><p class="small">Loading…</p></div>');
+  wireSubTabs();
+  loadReport();
+}
+function loadReport() {
+  var box = document.getElementById('rep'); if (!box) return;
+  apiCall('report', { date: REP.date }).then(function (res) {
+    box = document.getElementById('rep'); if (!box) return;
+    if (!res.ok) { box.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
+    APP.rep = res; drawReport();
+  });
+}
+function repNames(list, oneDay) {   // own vehicle / no vehicle lists
+  var own = list.filter(function (x) { return x.own; }), none = list.filter(function (x) { return !x.own; });
+  var dates = function (x) {
+    if (oneDay) return dayShort(oneDay);
+    var out = [], a = x.dates, i = 0;
+    while (i < a.length) { var j = i; while (j + 1 < a.length && a[j + 1] === isoAdd(a[j], 1)) j++; out.push(i === j ? dayShort(a[i]) : dayShort(a[i]) + ' – ' + dayShort(a[j])); i = j + 1; }
+    return out.join(', ');
+  };
+  var table = function (l, title, veh) {
+    var day = l.filter(function (x) { return x.comingFor !== 'Ashram Stay'; }).length;
+    var h = '<h4 style="margin:14px 0 6px">' + title + ': ' + l.length + ' <span class="small">(' + day + ' day visit, ' + (l.length - day) + ' Ashram Stay)</span></h4>';
+    if (!l.length) return h + '<p class="small">Nobody.</p>';
+    return h + '<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>' + (oneDay ? 'Date' : 'Dates') + '</th><th>Coming for</th>' + (veh ? '<th>Vehicle</th>' : '') + '<th>Area</th><th>Gender</th><th>Coordinator</th></tr></thead><tbody>' +
+      l.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td>' + esc(dates(x)) + '</td><td>' + esc(x.comingFor) + '</td>' + (veh ? '<td>' + esc(x.vehicle) + '</td>' : '') + '<td>' + esc(x.area || '-') + '</td><td>' + esc(x.gender || '-') + '</td><td>' + esc(x.coordinator || '-') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  };
+  return table(own, 'Own vehicle', true) + table(none, 'No vehicle', false);
+}
+function repVolDays(days) {
+  return '<div class="tbl-wrap"><table><thead><tr><th>Day</th><th class="n">Available</th><th class="n">Day visit</th><th class="n">Ashram Stay</th><th class="n">Own vehicle</th><th class="n">No vehicle</th></tr></thead><tbody>' +
+    days.map(function (d) { return '<tr><td>' + esc(dayShort(d.date)) + '</td><td class="n">' + d.available + '</td><td class="n">' + d.day + '</td><td class="n">' + d.ashram + '</td><td class="n">' + d.own + '</td><td class="n">' + d.none + '</td></tr>'; }).join('') + '</tbody></table></div>';
+}
+function repPost(lines) { return 'Namaskaram,\n\n' + lines.join('\n') + '\n\n🙏'; }
+function reportText(res, kind) {
+  var m = res.morning, e = res.evening, s = res.saturday, pct = function (a, b) { return b ? Math.round(a * 100 / b) + '%' : '0%'; };
+  var sap = function (x) { return 'Saplings so far: given ' + fmtN(x.given) + ', planted ' + fmtN(x.planted) + ', alive ' + fmtN(x.alive); };
+  var vol = function (o) { return o.available + ' (day visit ' + o.day + ', Ashram Stay ' + o.ashram + '; own vehicle ' + o.own + ', no vehicle ' + o.none + ')'; };
+  if (kind === 'morning') return repPost(['*Hasiru Shaale: morning, ' + dayShort(res.date) + '*', '',
+    'Schools planned today: ' + m.planned, 'Teams: ' + m.teams, 'People going: ' + m.going,
+    'Schools by saplings: ' + (SAPG.map(function (g) { return m.byGroup[g] ? g + ': ' + m.byGroup[g] : ''; }).filter(String).join(' · ') || '-'), '',
+    'Vehicles from ashram:', 'Volunteers\' own vehicles:', 'Food at Chandramukhi:']);
+  if (kind === 'evening') return repPost(['*Hasiru Shaale: evening, ' + dayShort(res.date) + '*', '',
+    'Schools covered today: ' + e.covered + ' (' + e.coveredPlanned + ' of ' + e.planned + ' planned)',
+    '25+ sapling schools covered: ' + e.plus25.covered + ' of ' + e.plus25.planned + ' planned',
+    'Covered so far: ' + fmtN(e.sofar) + ' of ' + fmtN(e.total) + ' (' + pct(e.sofar, e.total) + ')',
+    sap(e.saplings), 'People who went today: ' + e.went, 'New interest forms today: ' + e.newForms,
+    'Volunteers tomorrow: ' + vol(e.tomorrow), '', 'New volunteers called:']);
+  return repPost(['*Hasiru Shaale: week ' + dayShort(s.from) + ' to ' + dayShort(s.to) + '*', '',
+    'Schools covered this week: ' + s.covered, 'Covered so far: ' + fmtN(s.sofar) + ' of ' + fmtN(s.total) + ' (' + pct(s.sofar, s.total) + ')',
+    'Remaining: ' + fmtN(s.remaining), '25+ sapling schools covered: ' + s.plus25.week + ' this week, ' + s.plus25.sofar + ' of ' + fmtN(s.plus25.total) + ' so far',
+    sap(s.saplings), 'Volunteers who went this week: ' + s.went,
+    'Volunteers next week (' + dayShort(s.nextFrom) + ' to ' + dayShort(s.nextTo) + '): ' + vol(s.next.once), '',
+    'Booklets given to centres (number, date):', 'Booklets available at each centre:']);
+}
+function drawReport() {
+  var box = document.getElementById('rep'), res = APP.rep; if (!box || !res) return;
+  var k = REP.kind, m = res.morning, e = res.evening, s = res.saturday;
+  var pct = function (a, b) { return b ? Math.round(a * 100 / b) + '%' : '-'; };
+  var tile = function (n, l, sub) { return '<div class="tile"><div class="n">' + n + '</div><div class="l">' + l + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>'; };
+  var sapTable = function (x) {
+    return '<h4 style="margin:14px 0 6px">Saplings so far <span class="small">(from the latest visit to each school)</span></h4><div class="tbl-wrap"><table><thead><tr><th class="n">Given</th><th class="n">Planted</th><th class="n">Alive</th><th class="n">Alive ÷ given</th><th class="n">Alive ÷ planted</th></tr></thead><tbody><tr><td class="n">' +
+      fmtN(x.given) + '</td><td class="n">' + fmtN(x.planted) + '</td><td class="n">' + fmtN(x.alive) + '</td><td class="n">' + pct(x.alive, x.given) + '</td><td class="n">' + pct(x.alive, x.planted) + '</td></tr></tbody></table></div>';
+  };
+  var h = '<div class="subtabs" role="group" aria-label="Report">' + [['morning', 'Morning'], ['evening', 'Evening'], ['saturday', 'Saturday']].map(function (x) { return '<button type="button" data-rep="' + x[0] + '" aria-selected="' + (k === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  h += '<div class="filters"><label class="small" style="display:inline-flex;gap:6px;align-items:center">Date <input type="date" id="repdate" value="' + esc(REP.date) + '"></label>' + (REP.date !== res.today ? '<button class="btn sm" type="button" id="reptoday">Today</button>' : '') + '</div>';
+  if (k === 'morning') {
+    h += '<h3>' + esc(dayLong(res.date)) + '</h3><div class="grid-tiles">' + tile(m.planned, 'schools planned') + tile(m.teams, 'teams') + tile(m.going, 'people going') + tile(m.plus25, 'schools with 25+ saplings') + '</div>';
+    h += '<h4 style="margin:14px 0 6px">Schools planned, by taluk and saplings</h4>';
+    if (!m.byTaluk.length) h += '<p class="small">No plan saved yet for this day.</p>';
+    else h += '<div class="tbl-wrap"><table><thead><tr><th>Taluk</th>' + SAPG.map(function (g) { return '<th class="n">' + g + '</th>'; }).join('') + '<th class="n">Total</th></tr></thead><tbody>' +
+      m.byTaluk.map(function (t) { var tot = SAPG.reduce(function (a, g) { return a + t[g]; }, 0); return '<tr><td>' + esc(t.taluk) + '</td>' + SAPG.map(function (g) { return '<td class="n">' + (t[g] || '') + '</td>'; }).join('') + '<td class="n"><b>' + tot + '</b></td></tr>'; }).join('') +
+      '<tr><td><b>Total</b></td>' + SAPG.map(function (g) { return '<td class="n"><b>' + (m.byGroup[g] || '') + '</b></td>'; }).join('') + '<td class="n"><b>' + m.planned + '</b></td></tr></tbody></table></div>';
+    var filled = m.plans.filter(function (p) { return p.planOn; }).length;
+    h += '<h4 style="margin:14px 0 6px">Plans filled by coordinators <span class="small">(' + filled + ' of ' + m.plans.length + ' are in)</span></h4>';
+    h += m.plans.length ? '<div class="tbl-wrap"><table><thead><tr><th>Coordinator</th><th class="n">Available volunteers</th><th class="n">Schools</th><th class="n">People</th><th>Plan saved</th></tr></thead><tbody>' +
+      m.plans.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td class="n">' + p.available + '</td><td class="n">' + p.schools + '</td><td class="n">' + p.people + '</td><td>' + (p.planOn ? esc(p.planOn) : '<span class="chip warn">Not filled yet</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="small">No volunteer is available on this day.</p>';
+  } else if (k === 'evening') {
+    h += '<h3>' + esc(dayLong(res.date)) + '</h3><div class="grid-tiles">' + tile(e.covered + ' <span class="small">(' + e.coveredPlanned + ' of ' + e.planned + ' planned)</span>', 'schools covered today') +
+      tile(e.plus25.covered + ' <span class="small">of ' + e.plus25.planned + '</span>', 'with 25+ saplings') + tile(fmtN(e.sofar) + ' <span class="small">of ' + fmtN(e.total) + '</span>', 'covered so far', pct(e.sofar, e.total)) +
+      tile(e.went, 'people went') + tile(e.newForms, 'new interest forms today') + '</div>';
+    h += '<h4 style="margin:14px 0 6px">Planned and covered today</h4>';
+    h += e.table.length ? '<div class="tbl-wrap"><table><thead><tr><th>Saplings</th><th class="n">Planned</th><th class="n">Covered</th><th class="n">Form pending</th><th class="n">Not visited</th></tr></thead><tbody>' +
+      e.table.map(function (r) { return '<tr><td>' + esc(r.group) + '</td><td class="n">' + r.planned + '</td><td class="n">' + r.covered + '</td><td class="n">' + r.pending + '</td><td class="n">' + r.notVisited + '</td></tr>'; }).join('') +
+      '<tr><td><b>Total</b></td>' + ['planned', 'covered', 'pending', 'notVisited'].map(function (c) { return '<td class="n"><b>' + e.table.reduce(function (a, r) { return a + r[c]; }, 0) + '</b></td>'; }).join('') + '</tr></tbody></table></div>' +
+      '<p class="small">Covered means the visit form or A4 form is in. Form pending: ticked as reached, form not in yet.</p>' : '<p class="small">No plan and no form for this day yet.</p>';
+    h += sapTable(e.saplings);
+    h += '<h4 style="margin:14px 0 6px">Volunteers in the next 7 days</h4>' + repVolDays(e.next7.days);
+    h += '<h4 style="margin:14px 0 6px">Names for each day</h4><div class="subtabs">' + ['all'].concat(e.next7.days.map(function (d) { return d.date; })).map(function (d) {
+      return '<button type="button" data-repday="' + d + '" aria-selected="' + (REP.day === d) + '">' + (d === 'all' ? 'All 7 days' : esc(dayShort(d))) + '</button>'; }).join('') + '</div>';
+    var nl = REP.day === 'all' ? e.next7.names : e.next7.names.filter(function (x) { return x.dates.indexOf(REP.day) >= 0; });
+    h += repNames(nl, REP.day === 'all' ? '' : REP.day);
+  } else {
+    h += '<h3>Week: ' + esc(dayShort(s.from)) + ' to ' + esc(dayShort(s.to)) + '</h3><p class="small">A week runs Sunday to Saturday (a Sunday visit counts in the coming week).</p>';
+    h += '<div class="grid-tiles">' + tile(s.covered, 'covered this week') + tile(fmtN(s.sofar) + ' <span class="small">of ' + fmtN(s.total) + '</span>', 'covered so far', pct(s.sofar, s.total)) + tile(fmtN(s.remaining), 'remaining') +
+      tile(s.plus25.week + ' <span class="small">this week</span>', '25+ sapling schools covered', s.plus25.sofar + ' of ' + fmtN(s.plus25.total) + ' so far') + tile(s.went, 'volunteers went this week', 'with others not in the app') + '</div>';
+    h += '<h4 style="margin:14px 0 6px">Covered and remaining, by taluk</h4><div class="tbl-wrap"><table><thead><tr><th>Taluk</th><th class="n">Schools</th><th class="n">Covered</th><th class="n">Remaining</th><th class="n">This week</th></tr></thead><tbody>' +
+      s.byTaluk.map(function (t) { return '<tr><td>' + esc(t.taluk) + '</td><td class="n">' + fmtN(t.schools) + '</td><td class="n">' + fmtN(t.covered) + '</td><td class="n">' + fmtN(t.schools - t.covered) + '</td><td class="n">' + t.week + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    h += '<h4 style="margin:14px 0 6px">Covered and remaining, by saplings</h4><div class="tbl-wrap"><table><thead><tr><th>Saplings</th><th class="n">Schools</th><th class="n">Covered</th><th class="n">Remaining</th><th class="n">% covered</th></tr></thead><tbody>' +
+      s.byGroup.map(function (g) { return '<tr><td>' + esc(g.group) + '</td><td class="n">' + fmtN(g.schools) + '</td><td class="n">' + fmtN(g.covered) + '</td><td class="n">' + fmtN(g.schools - g.covered) + '</td><td class="n">' + pct(g.covered, g.schools) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    h += sapTable(s.saplings);
+    var o = s.next.once;
+    h += '<h4 style="margin:14px 0 6px">Volunteers next week, ' + esc(dayShort(s.nextFrom)) + ' to ' + esc(dayShort(s.nextTo)) + ' <span class="small">(each person counted once)</span></h4><div class="grid-tiles">' +
+      tile(o.available, 'available') + tile(o.day, 'day visit') + tile(o.ashram, 'Ashram Stay') + tile(o.own, 'own vehicle') + tile(o.none, 'no vehicle') + '</div>';
+    h += repNames(s.next.names, '');
+  }
+  if (res.canPost) h += '<div class="card" style="margin-top:16px"><h3 style="margin-top:0">Ready to post</h3><p class="small">Copy, then fill the lines ending with a colon in WhatsApp. Names are not in the post.</p>' +
+    '<textarea id="reppost" readonly rows="14" style="font-family:inherit">' + esc(reportText(res, k)) + '</textarea><button type="button" class="btn primary" id="repcopy" style="margin-top:8px">Copy</button></div>';
+  box.innerHTML = h;
+  Array.prototype.forEach.call(box.querySelectorAll('[data-rep]'), function (b) { b.addEventListener('click', function () { REP.kind = b.dataset.rep; drawReport(); }); });
+  Array.prototype.forEach.call(box.querySelectorAll('[data-repday]'), function (b) { b.addEventListener('click', function () { REP.day = b.dataset.repday; var y = window.scrollY; drawReport(); window.scrollTo(0, y); }); });
+  var d = document.getElementById('repdate'); if (d) d.addEventListener('change', function () { if (!d.value) return; REP.date = d.value; REP.day = 'all'; box.innerHTML = '<p class="small">Loading…</p>'; loadReport(); });
+  var t = document.getElementById('reptoday'); if (t) t.addEventListener('click', function () { REP.date = todayIST(); REP.day = 'all'; loadReport(); });
+  var c = document.getElementById('repcopy');
+  if (c) c.addEventListener('click', function () {
+    var ta = document.getElementById('reppost'), txt = ta.value;
+    var done = function () { toast('Copied. Paste it in WhatsApp.'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, function () { ta.select(); document.execCommand('copy'); done(); });
+    else { ta.select(); document.execCommand('copy'); done(); }
+  });
+}
+/* ===== END P8.9 ===== */
+
 /* ===== START P10.2 Tabs, screens and the phone Back button ===== */
 // Top tabs: Volunteer · Coordinator · Admin · Map · FAQs (each person sees only their own).
 // Every screen has its own address (#vol, #admin/dashboard, #vol/school/12 ...), so the
 // phone's Back button moves back inside the app instead of closing it.
 var TOP = {
   vol: { label: 'tabVolunteer', roles: ['Volunteer', 'Coordinator', 'Admin'] },
-  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['corrections', 'Corrections']] },
-  admin: { label: 'tabAdmin', roles: ['Admin'], subs: [['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['volunteers', 'Volunteers'], ['coordinators', 'Coordinators'], ['a4', 'A4 forms'], ['corrections', 'Corrections']] },
+  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['tracker', 'Daily tracker'], ['reports', 'Reports'], ['corrections', 'Corrections']] },
+  admin: { label: 'tabAdmin', roles: ['Admin'], subs: [['dashboard', 'Dashboard'], ['reports', 'Reports'], ['tracker', 'Daily tracker'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['volunteers', 'Volunteers'], ['coordinators', 'Coordinators'], ['a4', 'A4 forms'], ['corrections', 'Corrections']] },
   map: { label: 'tabMap', roles: ['Volunteer', 'Coordinator', 'Admin'] },
   faq: { label: 'tabFaq', roles: ['Volunteer', 'Coordinator', 'Admin'] }
 };
@@ -4080,6 +4374,8 @@ function route() {
   if (sub === 'coordinators') return screenCoordinators();
   if (sub === 'corrections') return screenCorrections();
   if (sub === 'alerts') return screenAlerts();
+  if (sub === 'tracker') return screenTracker();   // v9.36
+  if (sub === 'reports') return screenReports();   // v9.36
 }
 // Opens a school and remembers this screen, so "Back" returns here.
 function openSchoolFrom(id) {

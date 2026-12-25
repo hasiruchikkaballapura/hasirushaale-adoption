@@ -102,6 +102,10 @@
  *     88.2  Read Lists
  *     88.3  Change a switch (admin)
  *     88.4  Sapling kinds
+ *   Part 86  Daily tracker and reports (v9.36)
+ *     86.1  Daily tracker tab
+ *     86.2  A coordinator's day (morning plan, evening who went)
+ *     86.3  Reports: morning, evening, Saturday
  *   Part 90  Setup (run by hand)
  *     90.1  setupAll: run this once
  *     90.2  Check the IDs and folders
@@ -119,7 +123,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-24 v9.35.5';
+var APP_VERSION = '2026-12-25 v9.36';
 // ===== END 0.0 =====
 
 
@@ -3071,6 +3075,325 @@ function saplingKinds_() {
 
 
 /* =====================================================================
+ *  Part 86  Daily tracker and reports (v9.36)
+ * ===================================================================== */
+
+// ===== START 86.1 Daily tracker tab =====
+// One row per day, coordinator and volunteer (team): the schools planned in the morning and reached
+// in the evening, who is going and who went, and others (not in the app) as a count.
+// The readable columns are for people; the app reads "Data (app)".
+var TRACKER_TAB = 'Daily tracker';
+var TRACKER_HEAD = ['Date', 'Coordinator', 'Volunteer', 'Volunteer name', 'Schools planned', 'Schools reached', 'People going', 'People who went',
+                    'Others going', 'Others who went', 'Plan saved on', 'Evening saved on', 'Saved by', 'Data (app)'];
+function trackerTab_(make) {
+  var sh = tab_(TRACKER_TAB);
+  if (sh || !make) return sh;
+  sh = book_().insertSheet(TRACKER_TAB);
+  sh.getRange(1, 1, 1, TRACKER_HEAD.length).setValues([TRACKER_HEAD]);
+  try { sh.setFrozenRows(1); } catch (e) { }
+  touch_();
+  return sh;
+}
+function dayKey_(v) {   // a Sheet date or text → yyyy-mm-dd
+  if (v instanceof Date) return ist_(v, 'yyyy-MM-dd');
+  var s = String(v || '').replace(/^'/, '').trim(), d;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  d = dayOf_(s);
+  return d ? isoDay_(d.getFullYear(), d.getMonth(), d.getDate()) : '';
+}
+function okDay_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : ''; }
+function addDays_(iso, n) {
+  var p = iso.split('-'), d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) + n, 12);
+  return isoDay_(d.getFullYear(), d.getMonth(), d.getDate());
+}
+function trackerData_(v) {
+  var d = {};
+  try { d = JSON.parse(String(v || '{}')) || {}; } catch (e) { d = {}; }
+  var arr = function (a) { return Array.isArray(a) ? a : []; };
+  return { plan: arr(d.plan).map(Number), went: arr(d.went).map(Number), pplan: arr(d.pplan).map(email_), pwent: arr(d.pwent).map(email_),
+           oplan: Number(d.oplan) || 0, owent: Number(d.owent) || 0 };
+}
+function trackerRows_() {
+  var sh = trackerTab_(false);
+  if (!sh) return [];
+  return read_(sh).rows.map(function (r) {
+    var p = get_(r, 'Plan saved on'), w = get_(r, 'Evening saved on');
+    return { row: r._row, date: dayKey_(get_(r, 'Date')), coord: email_(get_(r, 'Coordinator')), vol: email_(get_(r, 'Volunteer')),
+             planOn: p instanceof Date ? ist_(p, 'HH:mm') : String(clean_(p) || ''), wentOn: w instanceof Date ? ist_(w, 'HH:mm') : String(clean_(w) || ''),
+             data: trackerData_(get_(r, 'Data (app)')) };
+  }).filter(function (x) { return x.date && x.coord; });
+}
+// For each school: the days a visit form or an A4 form is for (covered = a form is in).
+function formDays_() {
+  var out = {}, put = function (id, d) { if (id !== null && d) (out[id] = out[id] || {})[d] = true; };
+  var vs = tab_('Visits');
+  if (vs) read_(vs).rows.forEach(function (r) { if (!/^y/i.test(String(clean_(get_(r, 'Deleted'))))) put(num_(get_(r, 'School ID')), dayKey_(get_(r, 'Visit date'))); });
+  var as = tab_('A4 uploads');
+  if (as) read_(as).rows.forEach(function (r) { put(num_(get_(r, 'School ID')), dayKey_(get_(r, 'Visit date')) || dayKey_(get_(r, 'Uploaded on'))); });
+  return out;
+}
+function activeCoords_() {
+  return read_(tab_('Vol tab')).rows.filter(function (r) { return /^coord/i.test(String(clean_(get_(r, 'Role')))) && /^active$/i.test(String(clean_(get_(r, 'Status')))); })
+    .map(function (r) { return { email: email_(get_(r, 'Login email')), name: String(clean_(get_(r, 'Name')) || email_(get_(r, 'Login email'))) }; })
+    .filter(function (c, i, a) { return c.email && a.map(function (x) { return x.email; }).indexOf(c.email) === i; })
+    .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+}
+// Whose tracker: a coordinator's own; an admin chooses a coordinator (req.coord).
+function trackerWho_(person, req, coords) {
+  if (person.role !== 'Admin') return person;
+  var e = email_(req.coord);
+  if (!e) return null;
+  var c = coords.filter(function (x) { return x.email === e; })[0];
+  if (!c) throw new Error('This coordinator is not active.');
+  return { role: 'Coordinator', email: c.email, name: c.name };
+}
+function ownVehicle_(commute) { return /two|four|car|bike/i.test(String(commute || '')); }
+// ===== END 86.1 =====
+
+// ===== START 86.2 A coordinator's day (morning plan, evening who went) =====
+function trackerDay_(person, req) {
+  need_(person, 'Coordinator');
+  var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date) || today;
+  var coords = activeCoords_(), who = trackerWho_(person, req, coords);
+  var out = { ok: true, date: date, today: today, coords: person.role === 'Admin' ? coords : [], coord: who ? who.email : '', coordName: who ? who.name || '' : '', teams: [], planOn: '', wentOn: '' };
+  if (!who) return out;
+  var saved = {};
+  trackerRows_().forEach(function (r) {
+    if (r.date !== date || r.coord !== who.email) return;
+    saved[r.vol] = r;
+    if (r.planOn > out.planOn) out.planOn = r.planOn;
+    if (r.wentOn > out.wentOn) out.wentOn = r.wentOn;
+  });
+  var forms = formDays_(), sch = {};
+  allSchools_().forEach(function (s) { sch[s.id] = s; });
+  out.teams = volunteerList_(who).filter(function (v) { return /^active$/i.test(v.status) && /^vol/i.test(v.role); }).map(function (v) {
+    var people = [{ email: v.email, name: v.name }];
+    v.schoolList.forEach(function (x) {
+      var pe = x.support ? x.mainTo : x.supportTo, pn = x.support ? x.mainName : x.supportName;
+      if (pe && pe !== 'Taken' && !people.some(function (p) { return p.email === pe; })) people.push({ email: pe, name: pn || pe });
+    });
+    var f = v.form || {};
+    return {
+      email: v.email, name: v.name, available: v.dates.indexOf(date) >= 0,
+      info: [v.duration === 'Ashram stay' ? 'Ashram Stay' : v.duration, f.commute ? (ownVehicle_(f.commute) ? f.commute : 'no vehicle (' + f.commute + ')') : ''].filter(String).join(' · '),
+      people: people,
+      schools: v.schoolList.map(function (x) {
+        var s = sch[x.id] || {};
+        return { id: x.id, name: x.name, taluk: x.taluk, village: x.village, saplings: s.saplings || 0, seeds: s.seeds || 0, support: !!x.support,
+                 form: !!(forms[x.id] && forms[x.id][date]) };
+      }),
+      saved: saved[v.email] ? saved[v.email].data : null
+    };
+  });
+  return out;
+}
+// req: date, coord (admin), mode 'plan' | 'went', teams [{vol, plan:[ids], went:[ids], pplan:[emails], pwent:[emails], oplan, owent}]
+function trackerSave_(person, req) {
+  need_(person, 'Coordinator');
+  var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date);
+  if (!date) throw new Error('Choose a date.');
+  if (date < addDays_(today, -14) || date > addDays_(today, 7)) throw new Error('The date must be within the last 14 days or the next 7 days.');
+  var coords = activeCoords_(), who = trackerWho_(person, req, coords);
+  if (!who) throw new Error('Choose a coordinator first.');
+  var mode = req.mode === 'went' ? 'went' : 'plan';
+  var mine = {};
+  volunteerList_(who).forEach(function (v) { mine[v.email] = v; });
+  var nm = {}, names = {};
+  allSchools_().forEach(function (s) { nm[s.id] = s.name; });
+  read_(tab_('Vol tab')).rows.forEach(function (r) { var e = email_(get_(r, 'Login email')); if (e && !names[e]) names[e] = String(clean_(get_(r, 'Name')) || e); });
+  var sh = trackerTab_(true), data = read_(sh), head = data.head, have = {}, any = false;
+  data.rows.forEach(function (r) {
+    if (dayKey_(get_(r, 'Date')) === date && email_(get_(r, 'Coordinator')) === who.email) { have[email_(get_(r, 'Volunteer'))] = r; any = true; }
+  });
+  var uniq = function (a) { return a.filter(function (x, i) { return a.indexOf(x) === i; }); };
+  var ids = function (a) { return uniq((Array.isArray(a) ? a : []).map(Number).filter(function (x) { return nm[x] !== undefined; })); };
+  var ems = function (a) { return uniq((Array.isArray(a) ? a : []).map(email_).filter(function (x) { return /@/.test(x); })); };
+  var cnt = function (x) { return Math.max(0, Math.min(99, Math.floor(Number(x) || 0))); };
+  var stamp = now_(), adds = [], n = 0;
+  var rowOf = function (e, name, d, old) {
+    return { 'Date': "'" + date, 'Coordinator': who.email, 'Volunteer': e, 'Volunteer name': name,
+      'Schools planned': d.plan.map(function (i) { return nm[i]; }).join(', '), 'Schools reached': d.went.map(function (i) { return nm[i]; }).join(', '),
+      'People going': d.pplan.map(function (x) { return names[x] || x; }).join(', '), 'People who went': d.pwent.map(function (x) { return names[x] || x; }).join(', '),
+      'Others going': d.oplan, 'Others who went': d.owent,
+      'Plan saved on': mode === 'plan' ? stamp : (old ? get_(old, 'Plan saved on') : ''),
+      'Evening saved on': mode === 'went' ? stamp : (old ? get_(old, 'Evening saved on') : ''),
+      'Saved by': person.email, 'Data (app)': JSON.stringify(d) };
+  };
+  var write = function (o, old) {
+    if (old) sh.getRange(old._row, 1, 1, head.length).setValues([head.map(function (h) { return h in o ? o[h] : (old[h] === undefined ? '' : old[h]); })]);
+    else adds.push(o);
+  };
+  (req.teams || []).forEach(function (t) {
+    var e = email_(t && t.vol);
+    if (!mine[e]) return;   // only this coordinator's volunteers
+    var d = { plan: ids(t.plan), went: ids(t.went), pplan: ems(t.pplan), pwent: ems(t.pwent), oplan: cnt(t.oplan), owent: cnt(t.owent) };
+    var old = have[e], empty = !d.plan.length && !d.went.length && !d.pplan.length && !d.pwent.length && !d.oplan && !d.owent;
+    if (!old && empty) return;
+    write(rowOf(e, mine[e].name, d, old), old);
+    n++;
+  });
+  // the time of saving is kept on every row of the day, so the report knows the plan was filled even with no school
+  Object.keys(have).forEach(function (e) {
+    var old = have[e];
+    if ((req.teams || []).some(function (t) { return email_(t && t.vol) === e && mine[e]; })) return;
+    write(rowOf(e, String(get_(old, 'Volunteer name')), trackerData_(get_(old, 'Data (app)')), old), old);
+  });
+  if (!any && !adds.length) adds.push(rowOf('-', '(no school planned)', trackerData_(''), null));
+  if (adds.length) append_(sh, adds);
+  touch_();
+  log_(person.email, mode === 'plan' ? 'Daily tracker: plan saved' : 'Daily tracker: who went saved', who.email + ' · ' + date + ' · ' + n + ' team(s)');
+  return { ok: true, saved: n, date: date, mode: mode };
+}
+// ===== END 86.2 =====
+
+// ===== START 86.3 Reports: morning, evening, Saturday =====
+// Total schools = all except Not Ready and Merged. Sapling groups: 25+, 20-24, 10-19, 1-9, only seeds, no count recorded.
+var SAP_GROUPS = ['25+', '20–24', '10–19', '1–9', 'Only seeds', 'No count recorded'];
+function sapGroup_(s) {
+  var n = s.saplings || 0;
+  return n >= 25 ? '25+' : n >= 20 ? '20–24' : n >= 10 ? '10–19' : n >= 1 ? '1–9' : (s.seeds || 0) > 0 ? 'Only seeds' : 'No count recorded';
+}
+function inTotal_(s) { return !/not ready/i.test(s.activity || '') && !/merged/i.test(s.status || ''); }
+function saplingSum_(list) {   // as the Dashboard: each school's latest visit where saplings were ticked
+  var t = { given: 0, planted: 0, alive: 0 };
+  list.forEach(function (s) {
+    var L = s.latest;
+    if (L && L.saplingsTicked && (L.planted !== null || L.alive !== null)) {
+      var prov = s.pending && s.pending.saplings ? num_(s.pending.saplings.value) : null;
+      t.given += L.given !== null ? L.given : prov !== null ? prov : (s.saplings || 0);
+      t.planted += L.planted || 0;
+      t.alive += L.alive || 0;
+    }
+  });
+  return t;
+}
+// Volunteers available on the given days (everyone, for every coordinator: these reports only).
+function volsAhead_(days, all) {
+  var list = (all || volunteerList_({ role: 'Admin', email: '' })).filter(function (v) {
+    return /^active$/i.test(v.status) && /^vol/i.test(v.role) && VOL_LIST_SKIP.indexOf(v.email) < 0;
+  });
+  var perDay = days.map(function (d) { return { date: d, available: 0, day: 0, ashram: 0, own: 0, none: 0 }; });
+  var names = [], once = { available: 0, day: 0, ashram: 0, own: 0, none: 0 };
+  list.forEach(function (v) {
+    var f = v.form || {}, own = ownVehicle_(f.commute), ash = v.duration === 'Ashram stay';
+    var mine = days.filter(function (d) { return v.dates.indexOf(d) >= 0; });
+    if (!mine.length) return;
+    mine.forEach(function (d) {
+      var p = perDay[days.indexOf(d)];
+      p.available++; if (ash) p.ashram++; else p.day++; if (own) p.own++; else p.none++;
+    });
+    once.available++; if (ash) once.ashram++; else once.day++; if (own) once.own++; else once.none++;
+    names.push({ name: v.name, dates: mine, comingFor: ash ? 'Ashram Stay' : 'Day visit', own: own, vehicle: own ? f.commute : '',
+                 area: f.residence || v.area || '', gender: f.gender || '', coordinator: v.coordinatorName || '' });
+  });
+  names.sort(function (a, b) { return a.dates[0] < b.dates[0] ? -1 : a.dates[0] > b.dates[0] ? 1 : a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+  return { days: perDay, once: once, names: names };
+}
+function newForms_(from, to) {
+  var n = 0;
+  try {
+    read_(userTab_('TAB_SIGNUPS')).rows.forEach(function (r) { var d = dayKey_(get_(r, 'Timestamp')); if (d && d >= from && d <= to) n++; });
+  } catch (e) { }
+  return n;
+}
+function dailyReport_(person, req) {
+  need_(person, 'Coordinator');
+  var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date) || today;
+  var all = allSchools_(), T = all.filter(inTotal_), byId = {};
+  all.forEach(function (s) { byId[s.id] = s; });
+  var forms = formDays_(), rows = trackerRows_();
+  var has = function (id, d) { return !!(forms[id] && forms[id][d]); };
+  var hasIn = function (id, days) { return days.some(function (d) { return has(id, d); }); };
+  var zero = function () { var o = {}; SAP_GROUPS.forEach(function (g) { o[g] = 0; }); return o; };
+  // one day of the tracker (all coordinators)
+  var dayOf = function (d) {
+    var plan = {}, went = {}, pplan = {}, pwent = {}, oplan = 0, owent = 0, teams = 0, coordsIn = {};
+    rows.forEach(function (r) {
+      if (r.date !== d) return;
+      var x = r.data, c = coordsIn[r.coord] = coordsIn[r.coord] || { schools: {}, people: {}, others: 0, planOn: '', wentOn: '' };
+      if (r.planOn > c.planOn) c.planOn = r.planOn;
+      if (r.wentOn > c.wentOn) c.wentOn = r.wentOn;
+      if (x.plan.length) teams++;
+      x.plan.forEach(function (id) { plan[id] = true; c.schools[id] = true; });
+      x.went.forEach(function (id) { went[id] = true; });
+      x.pplan.forEach(function (e) { pplan[e] = true; c.people[e] = true; });
+      x.pwent.forEach(function (e) { pwent[e] = true; });
+      oplan += x.oplan; owent += x.owent; c.others += x.oplan;
+    });
+    return { plan: Object.keys(plan).map(Number).filter(function (id) { return byId[id]; }), went: went, teams: teams, going: Object.keys(pplan).length + oplan,
+             wentN: Object.keys(pwent).length + owent, pwent: pwent, owent: owent, coordsIn: coordsIn };
+  };
+  var D = dayOf(date);
+  // ---- morning
+  var mGroups = zero(), taluks = {};
+  D.plan.forEach(function (id) {
+    var s = byId[id], g = sapGroup_(s); mGroups[g]++;
+    var t = taluks[s.taluk || '-'] = taluks[s.taluk || '-'] || zero(); t[g]++;
+  });
+  var VL = volunteerList_({ role: 'Admin', email: '' });   // everyone, read once for this report
+  var vAll = volsAhead_([date], VL);
+  var availBy = {};
+  VL.forEach(function (v) {
+    if (/^active$/i.test(v.status) && /^vol/i.test(v.role) && v.dates.indexOf(date) >= 0 && v.coordinator) availBy[v.coordinator] = (availBy[v.coordinator] || 0) + 1;
+  });
+  var plans = activeCoords_().map(function (c) {
+    var x = D.coordsIn[c.email];
+    return { name: c.name, email: c.email, available: availBy[c.email] || 0, schools: x ? Object.keys(x.schools).length : 0,
+             people: x ? Object.keys(x.people).length + x.others : 0, planOn: x ? x.planOn : '', wentOn: x ? x.wentOn : '' };
+  }).filter(function (p) { return p.available || p.planOn || p.wentOn; });
+  var morning = {
+    planned: D.plan.length, teams: D.teams, going: D.going, plus25: mGroups['25+'], byGroup: mGroups,
+    byTaluk: Object.keys(taluks).sort().map(function (k) { return Object.assign({ taluk: k }, taluks[k]); }),
+    plans: plans, availableToday: vAll.days[0].available
+  };
+  // ---- evening
+  var covered = all.filter(function (s) { return has(s.id, date); });
+  var table = SAP_GROUPS.map(function (g) {
+    var pl = D.plan.filter(function (id) { return sapGroup_(byId[id]) === g; });
+    return { group: g, planned: pl.length, covered: covered.filter(function (s) { return sapGroup_(s) === g; }).length,
+             pending: Object.keys(D.went).map(Number).filter(function (id) { return byId[id] && sapGroup_(byId[id]) === g && !has(id, date); }).length,
+             notVisited: pl.filter(function (id) { return !D.went[id] && !has(id, date); }).length };
+  }).filter(function (r) { return r.planned || r.covered || r.pending; });
+  var sofar = T.filter(function (s) { return !!s.lastVisit; });
+  var next7 = [], i;
+  for (i = 1; i <= 7; i++) next7.push(addDays_(date, i));
+  var ahead = volsAhead_(next7, VL);
+  var evening = {
+    planned: D.plan.length, covered: covered.length, coveredPlanned: D.plan.filter(function (id) { return has(id, date); }).length,
+    plus25: { planned: mGroups['25+'], covered: covered.filter(function (s) { return (s.saplings || 0) >= 25; }).length },
+    table: table, total: T.length, sofar: sofar.length, saplings: saplingSum_(all), went: D.wentN,
+    newForms: newForms_(date, date), tomorrow: ahead.days[0], next7: ahead
+  };
+  // ---- Saturday: the week is Sunday to Saturday (a Sunday visit counts in the coming week)
+  var p = date.split('-'), dd = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12), start = addDays_(date, -dd.getDay());
+  var week = [], nextWeek = [];
+  for (i = 0; i < 7; i++) { week.push(addDays_(start, i)); nextWeek.push(addDays_(start, i + 7)); }
+  var wk = T.filter(function (s) { return hasIn(s.id, week); });
+  var wPeople = {}, wOthers = 0;
+  week.forEach(function (d) { var x = dayOf(d); Object.keys(x.pwent).forEach(function (e) { wPeople[e] = true; }); wOthers += x.owent; });
+  var tk = {};
+  T.forEach(function (s) {
+    var t = tk[s.taluk || '-'] = tk[s.taluk || '-'] || { taluk: s.taluk || '-', schools: 0, covered: 0, week: 0 };
+    t.schools++; if (s.lastVisit) t.covered++; if (hasIn(s.id, week)) t.week++;
+  });
+  var gr = SAP_GROUPS.map(function (g) {
+    var l = T.filter(function (s) { return sapGroup_(s) === g; });
+    return { group: g, schools: l.length, covered: l.filter(function (s) { return !!s.lastVisit; }).length };
+  }).filter(function (r) { return r.schools; });
+  var saturday = {
+    from: week[0], to: week[6], covered: wk.length, sofar: sofar.length, total: T.length, remaining: T.length - sofar.length,
+    plus25: { week: wk.filter(function (s) { return (s.saplings || 0) >= 25; }).length, sofar: sofar.filter(function (s) { return (s.saplings || 0) >= 25; }).length,
+              total: T.filter(function (s) { return (s.saplings || 0) >= 25; }).length },
+    byTaluk: Object.keys(tk).sort().map(function (k) { return tk[k]; }), byGroup: gr,
+    saplings: evening.saplings, went: Object.keys(wPeople).length + wOthers, newForms: newForms_(week[0], week[6]),
+    nextFrom: nextWeek[0], nextTo: nextWeek[6], next: volsAhead_(nextWeek, VL)
+  };
+  return { ok: true, date: date, today: today, canPost: person.role === 'Admin', morning: morning, evening: evening, saturday: saturday };
+}
+// ===== END 86.3 =====
+
+
+/* =====================================================================
  *  Part 90  Setup (run by hand from the editor)
  * ===================================================================== */
 
@@ -3319,9 +3642,9 @@ function handle_(req) {
 // v9.30: requests that only read. Their answers are remembered for a few minutes (CACHE_ANSWER_SECONDS)
 // until anything is saved; every other action counts as a change.
 var READ_ACTIONS = { me: 1, flow: 1, alertCount: 1, warm: 1, mySchools: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1,
-  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+  groups: 1, a4List: 1, corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1, tracker: 1, report: 1 };
 var CACHED_ACTIONS = { flow: 1, alertCount: 1, school: 1, myA4Uploads: 1, volunteers: 1, overview: 1, findSchools: 1, groups: 1, a4List: 1,
-  corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1 };
+  corrections: 1, alerts: 1, dashList: 1, coordDash: 1, dashboard: 1, map: 1, tracker: 1, report: 1 };
 var CACHE_ANSWER_SECONDS = 300;
 // v9.34: saves that may come from a phone's waiting line (made without internet, sent later).
 // Each carries its own Client ID; the server saves an ID only once (Log tab, column "Client ID"),
@@ -3473,6 +3796,9 @@ function route_(person, req) {
       case 'coordDash':     return Object.assign({ ok: true }, coordDash_(person, req.filters));   // v9.24
       case 'dashboard':     need_(person, 'Admin'); return { ok: true, dashboard: dashboard_(req.filters), overview: overview_(), switches: switches_() };
       case 'setSwitch':     return setSwitch_(person, req);
+      case 'tracker':       return trackerDay_(person, req);        // v9.36
+      case 'trackerSave':   return trackerSave_(person, req);       // v9.36
+      case 'report':        return dailyReport_(person, req);       // v9.36
       case 'map':
         var ms = settings_();
         if (person.role === 'Volunteer' && !/^on$/i.test(String(ms.MAP_VOLUNTEERS).trim())) throw new Error('The map is switched off for volunteers.');
