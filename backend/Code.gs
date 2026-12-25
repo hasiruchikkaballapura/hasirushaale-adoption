@@ -123,7 +123,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-25 v9.36';
+var APP_VERSION = '2026-12-25 v9.36.1';
 // ===== END 0.0 =====
 
 
@@ -3147,7 +3147,7 @@ function trackerWho_(person, req, coords) {
   if (!c) throw new Error('This coordinator is not active.');
   return { role: 'Coordinator', email: c.email, name: c.name };
 }
-function ownVehicle_(commute) { return /two|four|car|bike/i.test(String(commute || '')); }
+function ownVehicle_(commute) { return /two.?wheeler|four.?wheeler/i.test(String(commute || '')); }   // same rule as the Vols tabs (v9.28)
 // ===== END 86.1 =====
 
 // ===== START 86.2 A coordinator's day (morning plan, evening who went) =====
