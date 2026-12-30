@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School visits</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-25 v9.36.1">
+<meta name="app-version" content="2026-12-30 v9.36.2">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -652,14 +652,34 @@ function obFlush() {
   OB.busy = true;
   return (OB.run = obAll().then(function (list) {
     OB.list = list; obMark();
+    var miss = 0;   // v9.36.2: items in a row that did not get through in this round
     var next = function (i) {
       var it = list[i];
       if (!it) return null;
       if (it.state === 'failed') return next(i + 1);
       if (it.action === 'upload') { obStartUpload(it); return next(i + 1); }   // v9.35: a video or file: the upload bar sends it
       return apiSend(Object.assign({}, it.data, { action: it.action, itemId: it.id, madeAt: it.madeAt }), false, 0, /^(saveVisit|uploadA4|saveMedia)$/.test(it.action) ? 120000 : 45000).then(function (res) {
-        if (res && res.ok) return obDel(it.id).then(function () { obDone(it, res); return next(i + 1); });
-        if (!res || res.netErr || res.busy) return null;   // no signal (or the server is busy): try again later
+        if (res && res.ok) { miss = 0; return obDel(it.id).then(function () { obDone(it, res); return next(i + 1); }); }
+        if (!res || res.netErr || res.busy) {
+          // v9.36.2: one item that cannot get through must not hold up all the others behind it.
+          if (navigator.onLine === false) return null;   // no signal at all: try again later
+          it.tries = (it.tries || 0) + 1; it.lastErr = (res && res.error) || '';
+          miss++;
+          return obPut(it).then(function () {
+            if (it.tries < 3 && miss < 2) return next(i + 1);   // try the next item
+            // is the server reachable? Yes: this item is the problem. No: the signal is the problem, so wait.
+            return apiSend({ action: 'ping' }, true, 0, 15000).then(function (p) {
+              if (!(p && p.ok)) return null;
+              miss = 0;
+              if (it.tries >= 3) {
+                it.state = 'failed';
+                it.err = 'Could not be sent after ' + it.tries + ' tries, although the internet works' + (it.lastErr && !res.netErr ? ' (' + it.lastErr + ')' : '') + '. Tap Try again; if it still fails, tell the office.';
+                return obPut(it).then(function () { obFailed(it); return next(i + 1); });
+              }
+              return next(i + 1);
+            });
+          });
+        }
         it.state = 'failed'; it.err = res.error || 'Not saved.';
         return obPut(it).then(function () { obFailed(it); return next(i + 1); });
       });
@@ -726,7 +746,7 @@ function obPanel() {
   var old = document.getElementById('obpanel'); if (old) old.remove();
   var m = document.createElement('div'); m.id = 'obpanel'; m.className = 'map-modal modal';
   var rows = OB.list.map(function (it) {
-    return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send') + '</div>' +
+    return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send' + (it.tries ? ' (tried ' + it.tries + (it.tries === 1 ? ' time)' : ' times)') : '')) + '</div>' +
       (it.state === 'failed' ? '<div style="margin-top:6px"><button class="btn sm primary" type="button" data-obretry="' + esc(it.id) + '">Try again</button> <button class="btn sm" type="button" data-obdrop="' + esc(it.id) + '">Remove</button></div>' : '') + '</div>';
   }).join('');
   var sz = obSize();
@@ -744,7 +764,7 @@ function obPanel() {
   Array.prototype.forEach.call(m.querySelectorAll('[data-obretry]'), function (b) {
     b.addEventListener('click', function () {
       var it = OB.list.filter(function (x) { return x.id === b.dataset.obretry; })[0]; if (!it) return;
-      it.state = 'waiting'; it.err = '';
+      it.state = 'waiting'; it.err = ''; it.tries = 0;   // v9.36.2
       obPut(it).then(obFlush).then(function () { obPanel(); });
     });
   });
