@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School visits</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-30 v9.36.2">
+<meta name="app-version" content="2026-12-30 v9.36.3">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -639,7 +639,26 @@ function obKeepFile(s, file, expl, fallback) {
     }, keep);
   } else keep();
 }
-function obSize() { return OB.list.reduce(function (n, x) { return n + (x.size || (x.data && x.data.data ? x.data.data.length * 0.75 : 0) + (x.data && x.data.files ? x.data.files.reduce(function (m, f) { return m + String(f.data || '').length * 0.75; }, 0) : 0)); }, 0); }
+function obFiles(x) { var d = x.data || {}; return [].concat(d.files || [], d.photos || []).filter(function (f) { return f && f.data; }); }   // v9.36.3
+function obItemSize(x) {   // v9.36.3: photos of a visit count too
+  var d = x.data || {};
+  return x.size || ((d.data ? String(d.data).length * 0.75 : 0) + obFiles(x).reduce(function (m, f) { return m + String(f.data).length * 0.75; }, 0));
+}
+function obSize() { return OB.list.reduce(function (n, x) { return n + obItemSize(x); }, 0); }
+var OB_MAX = 30 * 1048576;   // v9.36.3: the server cannot take more than this in one save
+// v9.36.3: photos kept on the phone at full size (the phone could not make them smaller when they were added) are made smaller before sending
+function obShrink(it) {
+  var big = obFiles(it).filter(function (f) { return String(f.data).length > 2 * 1048576 && /^data:image\//.test(f.data); });
+  if (!big.length) return Promise.resolve(it);
+  var one = function (i) {
+    var f = big[i];
+    if (!f) return Promise.resolve();
+    return fetch(f.data).then(function (r) { return r.blob(); }).then(shrinkBlob).then(function (d) {
+      if (d.length < String(f.data).length) { f.data = d; f.type = 'image/jpeg'; }
+    }, function () { }).then(function () { return one(i + 1); });
+  };
+  return one(0).then(function () { return obPut(it); }).then(function () { return it; }, function () { return it; });
+}
 function obWaitingN() { return OB.list.filter(function (x) { return x.state !== 'failed'; }).length; }
 function obList() { return obAll().then(function (l) { OB.list = l; obMark(); return l; }, function () { OB.list = []; return []; }); }
 // Items still waiting for one school (to show "Saved on this phone" on its page)
@@ -658,6 +677,13 @@ function obFlush() {
       if (!it) return null;
       if (it.state === 'failed') return next(i + 1);
       if (it.action === 'upload') { obStartUpload(it); return next(i + 1); }   // v9.35: a video or file: the upload bar sends it
+      return obShrink(it).then(function () {
+      var mb = obItemSize(it);
+      if (mb > OB_MAX) {   // v9.36.3: too large for one save: say so at once instead of trying for ever
+        it.state = 'failed';
+        it.err = 'Too large to send (' + Math.round(mb / 1048576) + ' MB; the limit is ' + Math.round(OB_MAX / 1048576) + ' MB). Tap Remove, then add it again with fewer or smaller photos or files.';
+        return obPut(it).then(function () { obFailed(it); return next(i + 1); });
+      }
       return apiSend(Object.assign({}, it.data, { action: it.action, itemId: it.id, madeAt: it.madeAt }), false, 0, /^(saveVisit|uploadA4|saveMedia)$/.test(it.action) ? 120000 : 45000).then(function (res) {
         if (res && res.ok) { miss = 0; return obDel(it.id).then(function () { obDone(it, res); return next(i + 1); }); }
         if (!res || res.netErr || res.busy) {
@@ -682,6 +708,7 @@ function obFlush() {
         }
         it.state = 'failed'; it.err = res.error || 'Not saved.';
         return obPut(it).then(function () { obFailed(it); return next(i + 1); });
+      });
       });
     };
     return next(0);
@@ -746,7 +773,8 @@ function obPanel() {
   var old = document.getElementById('obpanel'); if (old) old.remove();
   var m = document.createElement('div'); m.id = 'obpanel'; m.className = 'map-modal modal';
   var rows = OB.list.map(function (it) {
-    return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send' + (it.tries ? ' (tried ' + it.tries + (it.tries === 1 ? ' time)' : ' times)') : '')) + '</div>' +
+    var isz = obItemSize(it);
+    return '<div class="ob-row"><b>' + esc(it.label) + '</b><div class="small">Made ' + esc(obAge(it.madeAt)) + (isz > 1048576 ? ' · ' + (isz / 1048576).toFixed(isz < 10485760 ? 1 : 0) + ' MB' : '') + ' · ' + (it.state === 'failed' ? '<span style="color:var(--bad)">Not saved: ' + esc(it.err) + '</span>' : 'waiting to send' + (it.tries ? ' (tried ' + it.tries + (it.tries === 1 ? ' time)' : ' times)') : '')) + '</div>' +
       (it.state === 'failed' ? '<div style="margin-top:6px"><button class="btn sm primary" type="button" data-obretry="' + esc(it.id) + '">Try again</button> <button class="btn sm" type="button" data-obdrop="' + esc(it.id) + '">Remove</button></div>' : '') + '</div>';
   }).join('');
   var sz = obSize();
@@ -1606,10 +1634,29 @@ function shrinkFile(file) {
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         ok({ type: 'image/jpeg', name: file.name, data: c.toDataURL('image/jpeg', 0.8) });
       };
-      img.onerror = function () { ok({ type: 'image/jpeg', name: file.name, data: reader.result }); };
+      img.onerror = function () {   // v9.36.3: a very large photo the phone cannot open this way: open it already made smaller
+        shrinkBlob(file).then(function (d) { ok({ type: 'image/jpeg', name: file.name, data: d }); }, function () { ok({ type: 'image/jpeg', name: file.name, data: reader.result }); });
+      };
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
+  });
+}
+// v9.36.3: opens a photo already made smaller (at most 1600 pixels on its long side), so even very large camera
+// photos fit in the phone's memory. Gives a JPEG data address, or fails.
+function shrinkBlob(blob) {
+  if (!window.createImageBitmap) return Promise.reject(new Error('no createImageBitmap'));
+  var go = function (o) { return createImageBitmap(blob, Object.assign({ resizeQuality: 'medium' }, o)); };
+  return go({ resizeWidth: 1600 }).then(function (bm) {
+    if (bm.height <= 1600) return bm;
+    if (bm.close) bm.close();
+    return go({ resizeHeight: 1600 });
+  }).then(function (bm) {
+    var c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+    c.getContext('2d').drawImage(bm, 0, 0); if (bm.close) bm.close();
+    var d = c.toDataURL('image/jpeg', 0.8);
+    if (!/^data:image\/jpeg;base64,./.test(d)) throw new Error('canvas failed');
+    return d;
   });
 }
 function todayIST() {
