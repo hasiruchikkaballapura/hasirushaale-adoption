@@ -77,7 +77,7 @@
 <title>Hasiru Shaale · School visits</title>
 
 <!-- ===== START P0.0 Version ===== -->
-<meta name="app-version" content="2026-12-30 v9.36.3">
+<meta name="app-version" content="2027-01-02 v9.37">
 <link rel="manifest" href="manifest.json">   <!-- v9.34: Add to Home screen -->
 <!-- ===== END P0.0 ===== -->
 
@@ -204,6 +204,7 @@ tr.click:hover td { background: var(--surface-2); }
 .msg { padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
 .msg.bad { background: var(--bad-soft); color: var(--bad); }
 .msg.warn { background: var(--warn-soft); color: var(--warn); }
+.orient-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* v9.36 Daily tracker */
 .trk-mode { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--accent); border-radius: 10px; overflow: hidden; margin-bottom: 10px; }
 .trk-mode button { font: inherit; font-weight: 700; min-height: 46px; border: 0; background: var(--surface); color: var(--accent); cursor: pointer; }
@@ -935,7 +936,7 @@ function applyMe(res, draw) {
   APP.counts = res.counts || {};                   // v9.24: numbers on Corrections and Volunteers
   if (res.clientId) APP.clientId = res.clientId;
   document.getElementById('top').hidden = false;
-  document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + res.person.role) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
+  document.getElementById('who-name').innerHTML = esc(res.person.name + ' · ' + roleName(res.person.role)) + ' <span class="ver">' + esc(pageVersion()) + '</span>';
   if (!res._stale) { offlineSetup(res); obFlush(); } else if (APP.settings.offline === 'On') obList();   // v9.34
   if (res.version && res.version !== pageVersion() && !document.getElementById('vernote') && !res._stale) versionNotice(res.version);
   if (!draw) { if (typeof setAlertCount === 'function') setAlertCount(APP.alertCount, APP.counts); return; }
@@ -954,7 +955,7 @@ function preloadSoon() {
     var hasMap = myTops().indexOf('map') >= 0;
     if (role === 'Admin') list = [['alertCount'], ['dashboard', { filters: DASH }], ['coordDash', { filters: CDASH }], ['volunteers'], ['alerts'],
       ['groups', { filters: withPref(GRP) }], ['corrections'], ['a4List']];
-    else if (role === 'Coordinator') list = [['alertCount'], ['volunteers'], ['coordDash', { filters: CDASH }], ['alerts'],
+    else if (role === 'Coordinator') list = [['alertCount'], ['volunteers'], ['alerts'],
       ['groups', { filters: withPref(GRP) }], ['corrections']];
     if (hasMap && role !== 'Volunteer') list.push(['map']);
     else (APP.mySchools || []).slice(0, 5).forEach(function (x) { list.push(['school', { schoolId: x.id }]); });
@@ -974,12 +975,12 @@ function preloadSoon() {
 
 /* ===== START P4.1 Words used on the screens ===== */
 var WORDS = {
-  tabVolunteer: 'Your Adopted Schools', tabCoordinator: 'Coordinator', tabAdmin: 'Admin', tabMap: 'Map', tabFaq: 'FAQs',
+  tabVolunteer: 'Your Adopted Schools', tabCoordinator: 'Nurturing Volunteer', tabAdmin: 'Admin', tabMap: 'Map', tabFaq: 'FAQs',
   mySchools: 'My schools',
-  noSchools: 'No schools are assigned to you yet. Your coordinator will assign them soon.',
+  noSchools: 'No schools are assigned to you yet. Your Nurturing Volunteer will assign them soon.',
   toolkitTitle: '📘 ToolKit: Complete Guide for School Visits',   // v9.22
   toolkitOk: 'I understood the ToolKit and am ready for school visits',
-  noOwnSchools: 'You have no schools of your own. This tab shows only the schools you adopt yourself. Your volunteers\' schools are in the Coordinator tab.',
+  noOwnSchools: 'You have no schools of your own. This tab shows only the schools you adopt yourself. Your volunteers\' schools are in the Nurturing Volunteer tab.',
   caution: 'Not ready, Phase 1 not done or merged: take care before assigning',
   notWilling: 'School not willing to support',
   notInterested: 'Not interested in Phase 1',
@@ -989,7 +990,7 @@ var WORDS = {
   partnerDone: 'Please check it before filling a new form. You can change their form, or fill a new one if this was a different visit.',
   readOnly: 'You are only viewing this school. To work on it, give it to one of your volunteers (or to yourself) in Assignments.',
   firstTitle: 'First thing on arrival',
-  firstHelp: 'At the school: take the front photo in the NoteCam app and save the school\'s current location in WhatsApp, then send both to your coordinator. You can also save them here.',
+  firstHelp: 'At the school: take the front photo in the NoteCam app and save the school\'s current location in WhatsApp, then send both to your Nurturing Volunteer. You can also save them here.',
   locTitle: 'School location',
   photoTitle: 'School front photo',
   bookTitle: 'Hasiru Shaale Booklet given to the school?',
@@ -1013,7 +1014,7 @@ var WORDS = {
   },
   plantedTooMany: 'Planted is more than the number given. Check the numbers, or correct our record of saplings given.',
   updateTitle: 'Update details',
-  updateHelp: 'Propose the correct value. Your coordinator or the office approves it. Until then the present value stays on the card, with your proposal shown under it.',
+  updateHelp: 'Propose the correct value. Your Nurturing Volunteer or the office approves it. Until then the present value stays on the card, with your proposal shown under it.',
   kept: 'Your unsaved entries were brought back from this phone.',
   mediaTitle: 'Photos, audio and video',
   alertsTitle: 'Needs attention',
@@ -1117,8 +1118,8 @@ function toolkitHtml(tk, vol) {
       : (vol && tk.agreedOn ? '<p class="small" style="margin-top:8px">✓ You confirmed on ' + esc(tk.agreedOn) + ': ' + esc(WORDS.toolkitOk) + '.</p>' : '')) + '</div>';
 }
 function requestHtml(tk) {
-  if (tk.requestedOn) return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><div class="msg good">✓ Requested on ' + esc(tk.requestedOn) + '. Your coordinator will give you schools soon.</div></div>';
-  return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><p>When you are ready for school visits, ask your coordinator for schools. They get an alert.</p>' +
+  if (tk.requestedOn) return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><div class="msg good">✓ Requested on ' + esc(tk.requestedOn) + '. Your Nurturing Volunteer will give you schools soon.</div></div>';
+  return '<div class="card" id="reqbox"><h3>🏫 Request schools</h3><p>When you are ready for school visits, ask your Nurturing Volunteer for schools. They get an alert.</p>' +
     '<button class="btn primary" type="button" id="tkreq">Request schools</button><div id="reqmsg"></div></div>';
 }
 function wireToolkit() {
@@ -1136,7 +1137,7 @@ function wireToolkit() {
     rq.disabled = true;
     apiCall('requestSchools').then(function (r) {
       if (!r.ok) { rq.disabled = false; document.getElementById('reqmsg').innerHTML = '<div class="msg bad">' + esc(r.error) + '</div>'; return; }
-      APP.toolkit = r.toolkit; toast('Request sent to your coordinator.'); drawMySchools(APP.mySchools || []);
+      APP.toolkit = r.toolkit; toast('Request sent to your Nurturing Volunteer.'); drawMySchools(APP.mySchools || []);
     });
   });
 }
@@ -1199,7 +1200,7 @@ function isEditing() {
 }
 // v9.17: same-campus / merged schools (tab "School links") and not-interested schools
 function linkName(l) { return (l.type === 'Merged' ? 'Merged with ' : 'Same campus or nearby: ') + l.name + ' (Sl. ' + l.id + ')'; }   // v9.18: "or nearby" (possible same-campus / same-village schools are linked too)
-function linkWith(l) { return l.assignedTo === 'Taken' ? 'given to another coordinator\'s volunteer' : l.assignedTo ? 'now with ' + (l.assignedName || l.assignedTo) : 'not given yet'; }
+function linkWith(l) { return l.assignedTo === 'Taken' ? 'given to another Nurturing Volunteer\'s volunteer' : l.assignedTo ? 'now with ' + (l.assignedName || l.assignedTo) : 'not given yet'; }
 function assignHintHtml(s) {
   if (APP.me.role === 'Volunteer' || (!s.notInterested && !(s.links || []).length)) return '';
   return '<div class="msg warn" id="assignhint"><b>👥 Who to give this school to</b>' +
@@ -1701,8 +1702,9 @@ function detailsBox(s) {
     s.corrFields.map(function (f) { return '<option value="' + esc(f.key) + '">' + esc(f.label) + '</option>'; }).join('') + '</select></label>' +
     '<label id="uwhatl" hidden>What is it about?<input type="text" id="uwhat" data-keep="upd.what" placeholder="For example: second phone number"></label>' +
     '<label id="uvall">Correct value<input type="text" id="uval" data-keep="upd.value"></label></div>' +
-    '<div id="uspecies" hidden><p class="small">Enter the saplings species by species. The total is worked out for you.</p><div id="usprows"></div>' +
-    '<button class="btn sm" type="button" id="uspadd">+ Add a species</button> <span class="small" id="usptotal"></span></div>' +
+    '<div id="uspecies" hidden><label class="f" style="margin-bottom:6px"><input type="checkbox" id="uspzero"> No saplings were given (0)</label>' +   // v9.37
+    '<div id="uspwrap"><p class="small">Enter the saplings species by species. The total is worked out for you. For a kind not in the list, choose <b>Others</b> and write its count.</p><div id="usprows"></div>' +
+    '<button class="btn sm" type="button" id="uspadd">+ Add a species</button> <span class="small" id="usptotal"></span></div></div>' +
     '<div id="umsg"></div><div style="margin-top:10px"><button class="btn primary" type="button" id="usave">Send for approval</button> <button class="btn" type="button" id="ucancel">Cancel</button></div></div>';
   return h;
 }
@@ -1724,6 +1726,7 @@ function wireDetails() {
   document.getElementById('updopen').addEventListener('click', function () { openUpdate(''); });
   document.getElementById('ucancel').addEventListener('click', function () { keepClear('upd'); redraw(['detailsbox'], true); });
   document.getElementById('uspadd').addEventListener('click', spRow);
+  document.getElementById('uspzero').addEventListener('change', function () { document.getElementById('uspwrap').hidden = this.checked; });   // v9.37
   document.getElementById('ufield').addEventListener('change', function () {
     var f = this.value;
     document.getElementById('uwhatl').hidden = f !== 'Other';
@@ -1741,10 +1744,12 @@ function wireDetails() {
       var k = r.querySelector('[data-sp=kind]').value, c = r.querySelector('[data-sp=count]').value;
       if (k && c !== '') species.push({ kind: k, count: Number(c) });
     });
-    if (f === 'Saplings Count' && !species.length) { msg.innerHTML = '<div class="msg bad">Enter at least one species and its count.</div>'; return; }
+    var zero = f === 'Saplings Count' && document.getElementById('uspzero').checked;   // v9.37: 0 saplings needs no species
+    if (zero) species = [];
+    if (f === 'Saplings Count' && !zero && !species.length) { msg.innerHTML = '<div class="msg bad">Enter at least one species and its count, or tick "No saplings were given (0)".</div>'; return; }
     if (f !== 'Saplings Count' && !document.getElementById('uval').value.trim()) { msg.innerHTML = '<div class="msg bad">Write the correct value.</div>'; return; }
     btn.disabled = true; btn.textContent = 'Sending…';
-    apiCall('propose', { schoolId: s.id, field: f, value: document.getElementById('uval').value, what: document.getElementById('uwhat').value, species: species }).then(function (res) {
+    apiCall('propose', { schoolId: s.id, field: f, value: zero ? '0' : document.getElementById('uval').value, what: document.getElementById('uwhat').value, species: species }).then(function (res) {
       btn.disabled = false; btn.textContent = 'Send for approval';
       if (!res.ok) { msg.innerHTML = '<div class="msg bad">' + esc(res.error) + '</div>'; return; }
       s.pending = res.pending || s.pending;
@@ -1760,7 +1765,7 @@ function openUpdate(field, noScroll) {
   if (!box) return;
   box.hidden = false;
   if (field) { var sel = document.getElementById('ufield'); sel.value = field; sel.dispatchEvent(new Event('change')); }
-  if (!noScroll) document.getElementById('detailsbox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!noScroll) setTimeout(function () { box.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30);   // v9.37: show the form itself, not the top of the card
 }
 /* ===== END P5.7 ===== */
 
@@ -2053,7 +2058,7 @@ window.addEventListener('beforeunload', function (e) {
 /* ===== START P5.9 Coordinator/admin box on the school page ===== */
 // Shown to the admin, and to a coordinator on the schools of their volunteers.
 function manageBox(s) {
-  var h = '<h3>For coordinators and the office</h3><p class="small">' +
+  var h = '<h3>For Nurturing Volunteers and the office</h3><p class="small">' +
     (s.assignedTo ? 'With <b>' + esc(s.assignedName || s.assignedTo) + '</b> (' + esc(s.assignedTo) + ')' + (s.assignedOn ? ', since ' + esc(s.assignedOn) : '') : 'Not given to anyone yet.') + '</p>';
   if (s.assignedTo) h += '<p class="small">🤝 Supporting volunteer: ' + (s.supportTo ? '<b>' + esc(s.supportName || s.supportTo) + '</b>' : 'none') + '</p>' +   // v9.19
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sm" type="button" id="mreassign">Reassign</button>' +
@@ -2148,7 +2153,7 @@ document.addEventListener('change', keepStore, true);
 
 /* ===== START P6.1 The visit form ===== */
 var MOM_TICK = 'Miracle of Mind session';
-var LEAVE_TICKS = ['Sent the school\'s photo (taken in NoteCam) to the coordinator', 'Sent the school\'s current location to the coordinator on WhatsApp'];
+var LEAVE_TICKS = ['Sent the school\'s photo (taken in NoteCam) to the Nurturing Volunteer', 'Sent the school\'s current location to the Nurturing Volunteer on WhatsApp'];
 // Same questions and headings as the A4 form. Only the date and "How did the visit go?" are needed.
 function visitBox(s) {
   var h = '<h3>📝 ' + WORDS.visitTitle + '</h3>';
@@ -2184,7 +2189,8 @@ function visitFormHtml(s) {
   h += '<div class="box" id="vf-sap"><h4>Saplings</h4><div class="form">' +
     '<label>Number of saplings given' + num('sGiven') + '</label>' +
     '<label>Were they planted?' + sel('sPlantedYN', yn) + '</label>' +
-    '<label class="wide" data-if="sWhyNot">If no, why not?' + txt('sWhyNot') + '</label></div>' +
+    '<label class="wide" data-if="sWhyNot">Comment (optional)' + txt('sWhyNot', 'For example: why they were not planted') + '</label></div>' +
+    '<div data-if="sPlantedOn">' +   // v9.37: not planted = the rest of the saplings questions close
     '<h4 style="margin:10px 0 4px">Number of saplings</h4><div class="nums"><label class="f">Planted in the ground' + num('sPlanted') + '</label><label class="f">Still alive today' + num('sAlive') + '</label><label class="f">Died' + num('sDead') + '</label></div>' +
     '<div id="vf-toomany"></div>' +
     '<div class="form"><label class="wide">What is the health of the surviving saplings?' + sel('sHealth', L['Health']) + def('sHealth') + '</label></div>' +
@@ -2197,7 +2203,7 @@ function visitFormHtml(s) {
     '<label>Who waters the plants?' + sel('wWho', L['Who waters the plants']) + '</label>' +
     '<label data-if="wWhoOther">Name or designation' + txt('wWhoOther') + '</label>' +
     '<label data-if="wOften">How often do they water the plants?' + sel('wOften', L['How often watered']) + '</label>' +
-    '<label data-if="wSource">What is the water source?' + txt('wSource') + '</label></div></div>';
+    '<label data-if="wSource">What is the water source?' + txt('wSource') + '</label></div></div></div>';
   // v9.7: seeds = number given, sown into packets Yes/No, and why not
   h += '<div class="box" id="vf-seed"><h4>Drumstick seeds</h4><div class="form">' +
     '<label>Number of seeds given' + num('dGiven') + '</label>' +
@@ -2349,6 +2355,7 @@ function visitShow() {
   var v = readVisitForm(), show = function (sel, on) { Array.prototype.forEach.call(document.querySelectorAll(sel), function (el) { el.hidden = !on; }); };
   show('#vf-sap', v.saplingsTicked); show('#vf-seed', v.seedsTicked);
   show('[data-if=sWhyNot]', v.sPlantedYN === 'No');
+  show('[data-if=sPlantedOn]', v.sPlantedYN !== 'No');   // v9.37
   show('[data-if=sWhyDiedOther]', (v.sWhyDied || []).length > 0);   // v9.12: details for any reason
   show('[data-if=sReplaceN]', v.sReplace === 'Yes');
   show('[data-if=momNums]', v.momYN === 'Yes');
@@ -2379,6 +2386,10 @@ function visitChanged() {
 }
 function saveVisitForm() {
   var s = APP.school, v = readVisitForm(), msg = document.getElementById('vf-msg'), btn = document.getElementById('vf-save');
+  if (v.sPlantedYN === 'No') {   // v9.37: not planted: the hidden answers are not saved
+    ['sPlanted', 'sAlive', 'sDead', 'sHealth', 'sWhyDiedOther', 'sReplace', 'sReplaceN', 'wWho', 'wWhoOther', 'wOften', 'wSource'].forEach(function (k) { v[k] = ''; });
+    v.sWhyDied = [];
+  }
   if (!v.date) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose the date of the visit.</div>'; return; }
   if (!v.how) { msg.innerHTML = '<div class="msg bad" style="margin-top:10px">Choose how the visit went.</div>'; return; }
   btn.disabled = true;
@@ -2524,13 +2535,13 @@ function screenVolunteers() {
     var h = '<h2>' + title + '</h2>';
     h += '<div class="filters"><input type="search" id="vq" placeholder="Search name, email, centre or area" style="min-width:240px">' +
          '<select id="vshow"><option value="">Everyone</option><option value="none">No schools yet</option><option value="with">With schools</option><option value="visited">Visited a school</option><option value="notvisited">Has schools, none visited yet</option>' +
-         (isAdmin ? '<option value="nocoord">No coordinator</option><option value="check">Email to check</option><option value="inactive">Inactive</option><option value="coords">Coordinators and admins</option>' : '') + '</select>' +
+         (isAdmin ? '<option value="nocoord">No Nurturing Volunteer</option><option value="check">Email to check</option><option value="inactive">Inactive</option><option value="coords">Nurturing Volunteers and admins</option>' : '') + '</select>' +
          '<label class="small" style="display:inline-flex;gap:6px;align-items:center">Available on <input type="date" id="vdate" value="' + esc(APP.volDate || '') + '"></label>' +   // v9.19
          '<button class="btn sm" type="button" id="vdateclear"' + (APP.volDate ? '' : ' hidden') + '>✕ Clear date</button>' +   // v9.35.5: phones have no clear in the date picker
          (isAdmin ? '<button class="btn sm" id="vrefresh" type="button">Refresh volunteers from the sign-up form</button>' : '') + '</div>';
     if (isAdmin) h += '<div class="bar" id="vbulk"><span class="small" id="vbcount">0 chosen</span>' +
-      '<select id="vbcoord"><option value="">Give to coordinator…</option>' + coordOptions() + '</select>' +
-      '<button class="btn sm primary" type="button" id="vbgive">Give</button><button class="btn sm" type="button" id="vbremove">Remove coordinator</button>' +
+      '<select id="vbcoord"><option value="">Give to Nurturing Volunteer…</option>' + coordOptions() + '</select>' +
+      '<button class="btn sm primary" type="button" id="vbgive">Give</button><button class="btn sm" type="button" id="vbremove">Remove Nurturing Volunteer</button>' +
       '<button class="btn sm" type="button" id="vbclear">Un-choose all</button></div>';   // v9.19
     h += '<div id="vlist"></div>';
     wrap.innerHTML = h;
@@ -2556,7 +2567,7 @@ function screenVolunteers() {
       };
       document.getElementById('vbgive').addEventListener('click', function () {
         var c = document.getElementById('vbcoord').value;
-        if (!c) { toast('Choose the coordinator.'); return; }
+        if (!c) { toast('Choose the Nurturing Volunteer.'); return; }
         bulk(c);
       });
       document.getElementById('vbremove').addEventListener('click', function () { bulk(''); });
@@ -2587,10 +2598,10 @@ function drawVolunteers() {
   });
   var cols = isAdmin ? 11 : 10;
   var nO = (APP.vols || []).filter(function (v) { return v.needsOrient && /^active$/i.test(v.status) && (isAdmin || v.coordinator === APP.me.email); }).length;   // v9.23
-  var h = (nO ? '<div class="alert-banner"><b>🆕 ' + nO + ' new volunteer' + (nO === 1 ? '' : 's') + ' to call and orient</b> <span class="small">(marked 🆕 below: tap the name, then "Called and oriented ✓")</span></div>' : '') +
+  var h = (nO ? '<div class="alert-banner"><b>🆕 ' + nO + ' new volunteer' + (nO === 1 ? '' : 's') + ' to call and orient</b> <span class="small">(marked 🆕 below: tap the name, call and orient them, then tap "Mark done ✓")</span></div>' : '') +
     '<p class="small">' + list.length + ' shown. Tap a person to see their schools' + (isAdmin ? ', remarks and changes' : ' and remarks') + '.</p><div class="tbl-wrap"><table><thead><tr>' +
     (isAdmin ? '<th><input type="checkbox" id="vall" aria-label="Choose all shown"></th>' : '') +
-    '<th>#</th><th>Name</th><th>Role · Status</th><th>Phone</th><th>Centre</th><th class="n">Wants</th><th class="n">Schools allotted</th><th class="n">Schools visited</th><th>' + (isAdmin ? 'Coordinator' : 'Preferred area') + '</th><th>Available dates</th></tr></thead><tbody>';
+    '<th>#</th><th>Name</th><th>Role · Status</th><th>Phone</th><th>Centre</th><th class="n">Wants</th><th class="n">Schools allotted</th><th class="n">Schools visited</th><th>' + (isAdmin ? 'Nurturing Volunteer' : 'Preferred area') + '</th><th>Available dates</th></tr></thead><tbody>';
   list.forEach(function (v, i) {
     var open = APP.openVol === v.email;
     var recent = v.remarks.some(function (r) { return r.recent; });
@@ -2598,7 +2609,7 @@ function drawVolunteers() {
       '<td>' + (i + 1) + '</td><td><b>' + (open ? '▾ ' : '▸ ') + esc(v.name) + '</b><div class="small">' + esc(v.email) + '</div>' + (v.note ? chip(v.note, /check/i.test(v.note) ? 'warn' : '') : '') +
       (v.needsOrient ? chip('🆕 New: call and orient', 'warn') : '') + (v.cluster ? '<div class="small">📍 ' + esc([v.centre, v.cluster].filter(String).join(' · ')) + '</div>' : '') +
       (v.remarks.length ? chip(v.remarks.length + ' remark' + (v.remarks.length === 1 ? '' : 's') + (recent ? ' · recent' : ''), recent ? 'warn' : '') : '') + '</td>' +
-      '<td>' + esc(v.role) + '<br>' + chip(v.status, /^active$/i.test(v.status) ? 'good' : 'bad') + '</td>' +
+      '<td>' + esc(roleName(v.role)) + '<br>' + chip(v.status, /^active$/i.test(v.status) ? 'good' : 'bad') + '</td>' +
       '<td>' + esc(v.phone || '-') + '</td><td>' + esc(v.centre || '-') + '</td><td class="n">' + esc(v.wants || '-') + '</td>' +
       '<td class="n"><b>' + v.schools + '</b>' + (v.supporting ? '<div class="small">+' + v.supporting + ' as partner</div>' : '') + '</td><td class="n">' + v.visited + '</td><td>' + esc(isAdmin ? (v.coordinatorName || '-') : (v.area || '-')) + '</td>' +
       '<td>' + datesCell(v) + '</td></tr>';
@@ -2702,14 +2713,14 @@ function countPicked() {
 }
 function personPanel(v) {
   var isAdmin = APP.me.role === 'Admin';
-  var h = '<div class="small" style="margin-bottom:4px">' + esc([v.area ? 'Preferred area: ' + v.area : '', v.coordinatorName ? 'Coordinator: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>';
+  var h = '<div class="small" style="margin-bottom:4px">' + esc([v.area ? 'Preferred area: ' + v.area : '', v.coordinatorName ? 'Nurturing Volunteer: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>';
   if (v.needsOrient) h += '<div class="msg warn">🆕 New volunteer: please call ' + esc(v.name) + (v.phone ? ' (' + phoneLinks(v.phone) + ')' : '') + ', welcome them and explain the process (ToolKit → Request schools).' +   // v9.23
-    ' <button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '">Called and oriented ✓</button></div>';
+    ' <div class="orient-row"><span class="chip warn">📞 Call and Orient</span> <button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '">Mark done ✓</button></div></div>';   // v9.37
   else if (v.orientedOn) h += '<div class="small">✓ Oriented on ' + esc(v.orientedOn) + '</div>';
   h += volCard(v);   // v9.24
   h += '<h4>Schools</h4>' + schoolRows(v);
   h += datesPanel(v);   // v9.19
-  h += '<h4>Private remarks <span class="small">(only coordinators and the office see these)</span></h4>' +
+  h += '<h4>Private remarks <span class="small">(only Nurturing Volunteers and the office see these)</span></h4>' +
     (v.remarks.length ? v.remarks.map(function (r) {
       return '<div class="list-row">' + chip(r.kind, r.kind === 'Positive' ? 'good' : r.kind === 'Concern' ? 'bad' : '') + (r.recent ? chip('Recent', 'warn') : '') +
         esc(r.remark) + '<div class="small">' + (r.about ? 'About ' + esc(r.about) + ' · ' : '') + 'written ' + esc(r.on) + ' by ' + esc(r.by) + '</div></div>';
@@ -2720,9 +2731,9 @@ function personPanel(v) {
   if (isAdmin) {
     h += '<h4>Change this person</h4><div class="form">' +
       '<label>Login email (what sign-in checks)<input type="email" id="pe" value="' + esc(v.email) + '"></label>' +
-      '<label>Role<select id="pr">' + opts(['Volunteer', 'Coordinator', 'Admin'], v.role) + '</select></label>' +
+      '<label>Role<select id="pr">' + '<option value="">Choose…</option>' + ['Volunteer', 'Coordinator', 'Admin'].map(function (x) { return '<option value="' + x + '"' + (x === v.role ? ' selected' : '') + '>' + esc(roleName(x)) + '</option>'; }).join('') + '</select></label>' +
       '<label>Status<select id="ps">' + opts(['Active', 'Inactive'], v.status) + '</select></label>' +
-      '<label>Coordinator<select id="pc"><option value="">No coordinator</option>' + coordOptions(v.coordinator) + '</select></label></div>' +
+      '<label>Nurturing Volunteer<select id="pc"><option value="">No Nurturing Volunteer</option>' + coordOptions(v.coordinator) + '</select></label></div>' +
       '<p class="small">Sign-up email: ' + esc(v.signupEmail || '-') + '. Changing the login email also moves the person\'s schools.</p>' +
       '<button class="btn sm primary" type="button" id="psave" data-for="' + esc(v.email) + '">Save changes</button>';
   }
@@ -2866,14 +2877,14 @@ function loadDashboard() {
     h += '</tbody></table></div>';
     h += '<h3 style="margin-top:18px">People and work</h3><div class="grid-tiles">' +
       tile(fmtN(d.volunteersWithSchools), 'active people with schools') + tile(fmtN(o.volunteersActive), 'active volunteers') +
-      tile(fmtN(o.coordinatorsActive), 'active coordinators') + tile(fmtN(o.adminsActive), 'active admins') +
+      tile(fmtN(o.coordinatorsActive), 'active Nurturing Volunteers') + tile(fmtN(o.adminsActive), 'active admins') +
       tile(fmtN(d.a4Waiting), 'A4 forms waiting for the office', '', 'goto:admin/a4') + tile(fmtN(d.correctionsWaiting), 'corrections waiting', '', 'goto:admin/corrections') +
       tile(fmtN(o.groupsFree), 'groups with no volunteer yet', 'of ' + fmtN(o.groups)) + tile(fmtN(o.caution), 'not ready, not done or merged') +
       tile(fmtN(o.inactive), 'inactive in the Vol tab') + tile(fmtN(o.emailChecks), 'emails to check') + '</div>';
-    h += '<h3 style="margin-top:18px">Coordinators\' view</h3><div id="cdash"></div>';   // v9.24
+    h += '<h3 style="margin-top:18px">Nurturing Volunteers\' view</h3><div id="cdash"></div>';   // v9.24
     h += '<h3 style="margin-top:18px">Switches</h3><div class="card"><p class="small">Changes take effect the next time a person opens the app.</p>' +
-      [['VISIT_FORM_VOLUNTEERS', 'Record your visit for volunteers'], ['VISIT_FORM_COORDINATORS', 'Record your visit for coordinators (their own schools)'],
-       ['MAP_VOLUNTEERS', 'Map tab for volunteers'], ['MAP_COORDINATORS', 'Map tab for coordinators']].map(function (k) {
+      [['VISIT_FORM_VOLUNTEERS', 'Record your visit for volunteers'], ['VISIT_FORM_COORDINATORS', 'Record your visit for Nurturing Volunteers (their own schools)'],
+       ['MAP_VOLUNTEERS', 'Map tab for volunteers'], ['MAP_COORDINATORS', 'Map tab for Nurturing Volunteers']].map(function (k) {
         var on = res.switches[k[0]] === 'On';
         return '<div class="list-row" style="display:flex;justify-content:space-between;gap:10px;align-items:center"><span>' + esc(k[1]) + '</span>' +
           '<button class="btn sm' + (on ? ' primary' : '') + '" type="button" data-switch="' + k[0] + '" data-to="' + (on ? 'Off' : 'On') + '">' + (on ? 'On' : 'Off') + '</button></div>';
@@ -2946,7 +2957,7 @@ function coordDashBlock(boxId) {
     var tile = function (n, l, s, warn, kind) { return '<div class="tile' + (kind ? ' click' : '') + '"' + (kind ? ' data-dl="' + kind + '" role="button" tabindex="0" title="Tap to see the list"' : '') + (warn ? ' style="border-color:var(--warn,#c80)"' : '') + '><div class="n">' + n + '</div><div class="l">' + l + (kind ? ' ›' : '') + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>'; };
     var range = res.from || res.to ? (res.from ? niceDate(res.from) : 'start') + ' – ' + (res.to ? niceDate(res.to) : 'today') : 'all dates';
     var h = '<div class="filters" id="cdf">' +
-      (isAdmin ? '<select id="cdcoord"><option value="">All coordinators</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (CDASH.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
+      (isAdmin ? '<select id="cdcoord"><option value="">All Nurturing Volunteers</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (CDASH.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
       '<label class="small" style="display:inline-flex;gap:6px;align-items:center">From <input type="date" id="cdfrom" value="' + esc(CDASH.from) + '"></label>' +
       '<label class="small" style="display:inline-flex;gap:6px;align-items:center">To <input type="date" id="cdto" value="' + esc(CDASH.to) + '"></label>' +
       '<button class="btn sm" type="button" data-cdq="7">Last 7 days</button><button class="btn sm" type="button" data-cdq="month">This month</button><button class="btn sm" type="button" data-cdq="all">All dates</button></div>';
@@ -2987,7 +2998,7 @@ function drawCoordDashList() {
   var list = res.rows.filter(function (r) {
     return CDASH.show === 'novisit' ? r.held && !r.visits : CDASH.show === 'visited' ? r.visits > 0 : CDASH.show === 'noschool' ? !r.held : true;
   });
-  var h = '<p class="small">' + list.length + ' shown. Tap a name to see their volunteer card.</p><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>Phone</th>' + (isAdmin && !CDASH.coord ? '<th>Coordinator</th>' : '') +
+  var h = '<p class="small">' + list.length + ' shown. Tap a name to see their volunteer card.</p><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>Phone</th>' + (isAdmin && !CDASH.coord ? '<th>Nurturing Volunteer</th>' : '') +
     '<th class="n">Schools now</th><th class="n">Given' + (res.from || res.to ? ' (dates)' : '') + '</th><th class="n">Schools visited</th><th class="n">Visit forms</th><th class="n">MoM lives</th><th class="n">A4</th><th class="n">Calls</th><th>Last visit</th><th></th></tr></thead><tbody>';
   list.forEach(function (r, i) {
     var st = !r.held ? (r.requestedOn ? chip('Asked for schools', 'warn') : chip('No schools', '')) : r.visits ? chip('Visiting', 'good') : chip('No visit yet', 'bad');
@@ -3010,7 +3021,7 @@ function volCard(v) {
     row('Gender', esc(f.gender)) + row('Age', esc(f.age)) + row('Languages', esc(f.languages)) + row('Inner Engineering done', esc(f.innerEngineering)) +
     row('Lives in', esc(f.residence)) + row('Nearest centre', esc([v.centre, v.cluster].filter(String).join(' · '))) + row('Commute', esc(f.commute)) +
     row('Availability', avail) + row('Available dates', v.dates && v.dates.length ? esc(datesText(v.dates)) + (v.datesChanged ? ' ' + chip('changed', 'warn') : '') : esc(f.dayDates)) +
-    row('Bluetooth speaker', esc(f.speaker)) + row('Registered on', esc(f.registeredOn)) + row('Coordinator', esc(v.coordinatorName)) +
+    row('Bluetooth speaker', esc(f.speaker)) + row('Registered on', esc(f.registeredOn)) + row('Nurturing Volunteer', esc(v.coordinatorName)) +
     row('ToolKit', f.toolkitOn ? '✓ ' + esc(f.toolkitOn) : 'Not yet') + row('Asked for schools', esc(f.requestedOn)) +
     row('Schools', String(v.schools) + (v.supporting ? ' (+' + v.supporting + ' as partner)' : '') + ' · visited ' + v.visited) + '</dl></div>';
   return h;
@@ -3074,7 +3085,7 @@ function drillList(boxId, f, momOnly) {
       a4: [['Visit date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }],
         ['Files', function (x) { return x.files.map(function (l, k) { return '<a class="link" href="' + esc(l) + '" target="_blank" rel="noopener">File ' + (k + 1) + '</a>'; }).join(' '); }], ['', function (x) { return x.done ? chip('Done', 'good') : chip('Waiting for the office'); }]],
       vols: [['Volunteer', function (x) { return '<button class="link" type="button" data-vcard="' + esc(x.email) + '"><b>' + esc(x.name) + '</b></button>'; }],
-        ['Now', function (x) { return x.active ? chip('Active', 'good') : chip(x.status || 'Not active', 'bad'); }], ['Coordinator', function (x) { return esc(x.coordinatorName || '-'); }],
+        ['Now', function (x) { return x.active ? chip('Active', 'good') : chip(x.status || 'Not active', 'bad'); }], ['Nurturing Volunteer', function (x) { return esc(x.coordinatorName || '-'); }],
         ['Schools visited', function (x) { return x.schoolsVisited; }, 1], ['Visit forms', function (x) { return x.visits; }, 1], ['A4', function (x) { return x.a4; }, 1], ['Schools now', function (x) { return x.held; }, 1], ['Last visit', function (x) { return dt(x.lastVisit); }]],
       calls: [['Date', function (x) { return dt(x.day); }], ['School', function (x) { return sch(x); }], ['Volunteer', function (x) { return esc(x.vol); }], ['Spoke to', function (x) { return esc(x.who || '-'); }], ['How it went', function (x) { return esc(x.how || '-'); }], ['Notes', function (x) { return '<span class="small">' + esc(x.notes || '') + '</span>'; }]]
     }[f.kind];
@@ -3529,19 +3540,19 @@ function alertsBlock(boxId, full) {
     if (ori.length) {   // v9.23: new volunteers to call and orient
       h += '<h3>🆕 New volunteers to call and orient (' + ori.length + ')</h3>' + ori.map(function (v) {
         return '<div class="alert-row"><b>' + esc(v.name) + '</b> <span class="small">' + esc(v.email) + '</span>' + (v.phone ? '<div>' + phoneLinks(v.phone) + '</div>' : '') +
-          '<div class="small">' + esc([v.centre, v.cluster, APP.me.role === 'Admin' && v.coordinatorName ? 'coordinator: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>' +
-          '<button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '" style="margin-top:4px">Called and oriented ✓</button></div>';
+          '<div class="small">' + esc([v.centre, v.cluster, APP.me.role === 'Admin' && v.coordinatorName ? 'Nurturing Volunteer: ' + v.coordinatorName : ''].filter(String).join(' · ')) + '</div>' +
+          '<div class="orient-row" style="margin-top:4px"><span class="chip warn">📞 Call and Orient</span> <button class="btn sm primary" type="button" data-orient="' + esc(v.email) + '">Mark done ✓</button></div></div>';   // v9.37
       }).join('');
     }
     if (noc.length) {
-      h += '<h3>❔ No coordinator yet (' + noc.length + ')</h3><p class="small">Not found in the mapping tab, or their cluster has no coordinator email. Add them to the mapping tab, or give them a coordinator in Volunteers.</p>' + noc.map(function (v) {
+      h += '<h3>❔ No Nurturing Volunteer yet (' + noc.length + ')</h3><p class="small">Not found in the mapping tab, or their cluster has no Nurturing Volunteer email. Add them to the mapping tab, or give them a Nurturing Volunteer in Volunteers.</p>' + noc.map(function (v) {
         return '<div class="alert-row"><b>' + esc(v.name) + '</b> <span class="small">' + esc(v.email) + '</span>' + (v.phone ? '<div>' + phoneLinks(v.phone) + '</div>' : '') + '</div>';
       }).join('');
     }
     if (reqs.length) {   // v9.22: volunteers who read the ToolKit and asked for schools
       h += '<h3>🙋 School requests (<span id="rcount">' + reqs.length + '</span>)</h3>' + reqs.map(function (q) {
         return '<div class="alert-row"><b>' + esc(q.name) + '</b> <span class="small">' + esc(q.email) + '</span>' +
-          '<div class="small">Read the ToolKit and asked for schools on ' + esc(q.on) + (q.coordinator ? '' : ' · no coordinator yet') + '</div>' +
+          '<div class="small">Read the ToolKit and asked for schools on ' + esc(q.on) + (q.coordinator ? '' : ' · no Nurturing Volunteer yet') + '</div>' +
           '<button class="btn sm primary" type="button" data-rgive="' + esc(q.email) + '" style="margin-top:4px">Give schools</button> ' +
           '<button class="btn sm" type="button" data-rdone="' + esc(q.email) + '" style="margin-top:4px">Mark done</button></div>';
       }).join('');
@@ -3615,7 +3626,7 @@ function alertsBlock(boxId, full) {
 
 /* ===== START P7.6 Admin: coordinators ===== */
 function screenCoordinators() {
-  setMain(subTabs() + '<h2>Coordinators</h2><p class="small">Loading…</p>');
+  setMain(subTabs() + '<h2>Nurturing Volunteers</h2><p class="small">Loading…</p>');
   wireSubTabs();
   apiCall('volunteers').then(function (res) {
     if (APP.where.sub !== 'coordinators') return;
@@ -3630,8 +3641,8 @@ function drawCoordinators() {
   var coords = APP.vols.filter(function (v) { return /^coord/i.test(v.role) && /^active$/i.test(v.status); });   // v9.21: active only
   var others = APP.vols.filter(function (v) { return !/^coord/i.test(v.role) && /^active$/i.test(v.status); });
   var noCoord = APP.vols.filter(function (v) { return /^vol/i.test(v.role) && !v.coordinator && /^active$/i.test(v.status); }).length;
-  var h = subTabs() + '<h2>Coordinators</h2><p class="small">' + noCoord + ' volunteer' + (noCoord === 1 ? ' has' : 's have') + ' no coordinator yet: give them in Admin → Volunteers (tick, then "Give to coordinator"). Tap a coordinator to see their volunteers.</p>';
-  h += '<div class="tbl-wrap" id="clist"><table><thead><tr><th>#</th><th>Coordinator</th><th>Status</th><th class="n">Volunteers</th><th class="n">Their schools</th><th class="n">Visited</th><th></th></tr></thead><tbody>';
+  var h = subTabs() + '<h2>Nurturing Volunteers</h2><p class="small">' + noCoord + ' volunteer' + (noCoord === 1 ? ' has' : 's have') + ' no Nurturing Volunteer yet: give them in Admin → Volunteers (tick, then "Give to Nurturing Volunteer"). Tap a Nurturing Volunteer to see their volunteers.</p>';
+  h += '<div class="tbl-wrap" id="clist"><table><thead><tr><th>#</th><th>Nurturing Volunteer</th><th>Status</th><th class="n">Volunteers</th><th class="n">Their schools</th><th class="n">Visited</th><th></th></tr></thead><tbody>';
   coords.forEach(function (c, i) {
     var mine = APP.vols.filter(function (v) { return v.coordinator === c.email && /^active$/i.test(v.status); });
     var open = APP.openCoord === c.email;
@@ -3641,8 +3652,8 @@ function drawCoordinators() {
     if (open) h += '<tr><td colspan="7">' + coordPanel(c, mine) + '</td></tr>';
   });
   h += '</tbody></table></div>';
-  h += '<h3 style="margin-top:18px">Make a person coordinator</h3><div class="bar"><div id="mpick" style="flex:1;min-width:240px"></div>' +
-    '<button class="btn sm primary" type="button" id="mgo" style="align-self:flex-end">Make coordinator</button></div>';
+  h += '<h3 style="margin-top:18px">Make a person Nurturing Volunteer</h3><div class="bar"><div id="mpick" style="flex:1;min-width:240px"></div>' +
+    '<button class="btn sm primary" type="button" id="mgo" style="align-self:flex-end">Make Nurturing Volunteer</button></div>';
   setMain(h); wireSubTabs();
   APP.makeCoord = '';
   personCombo('mpick', others, '', function (email) { APP.makeCoord = email; }, 'Person');
@@ -3679,14 +3690,14 @@ function drawCoordinators() {
     b.addEventListener('click', function () {
       var email = b.dataset.chco, sel = document.querySelector('#clist select[data-chsel="' + email + '"]'), to = sel ? sel.value : '';
       var v = APP.vols.filter(function (x) { return x.email === email; })[0];
-      if (!v || to === (v.coordinator || '')) { toast('Choose a different coordinator first.'); return; }
+      if (!v || to === (v.coordinator || '')) { toast('Choose a different Nurturing Volunteer first.'); return; }
       b.disabled = true; b.textContent = 'Saving…';
       apiCall('savePeople', { emails: [email], set: { coordinator: to } }).then(function (r) {
         if (!r.ok) { b.disabled = false; b.textContent = 'Change'; toast(r.error); return; }
         var c = APP.vols.filter(function (x) { return x.email === to; })[0];
         v.coordinator = to; v.coordinatorName = to ? (c ? c.name : to) : '';
         APP.openCoordVol = ''; APP.volsT = 0;
-        toast(to ? 'Moved to ' + v.coordinatorName + '.' : 'Coordinator removed.'); drawCoordinators();
+        toast(to ? 'Moved to ' + v.coordinatorName + '.' : 'Nurturing Volunteer removed.'); drawCoordinators();
       });
     });
   });
@@ -3700,7 +3711,7 @@ function coordPanel(c, mine) {
     return '<div class="list-row"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">' +
       '<button class="link" type="button" data-cvol="' + esc(v.email) + '">' + (open ? '▾ ' : '▸ ') + (k + 1) + '. ' + esc(v.name) + '</button>' +
       '<span class="small">' + esc(v.email) + ' · ' + v.schools + ' school' + (v.schools === 1 ? '' : 's') + ', ' + v.visited + ' visited</span>' +
-      '<span style="display:flex;gap:6px;align-items:center"><select data-chsel="' + esc(v.email) + '" aria-label="Coordinator"><option value="">No coordinator</option>' + coordOptions(v.coordinator) + '</select>' +
+      '<span style="display:flex;gap:6px;align-items:center"><select data-chsel="' + esc(v.email) + '" aria-label="Nurturing Volunteer"><option value="">No Nurturing Volunteer</option>' + coordOptions(v.coordinator) + '</select>' +
       '<button class="btn sm" type="button" data-chco="' + esc(v.email) + '">Change</button></span></div>' +
       (open ? '<div style="margin:6px 0 0 14px">' + personPanel(v) + '</div>' : '') + '</div>';   // v9.25: the same panel as in Volunteers (card, schools, dates, remarks, changes)
   }).join('');
@@ -4010,26 +4021,26 @@ function mapNoteModal() {
 // Answers may use <b>bold</b>.
 var FAQS = [
   { for: 'Volunteers', title: 'Getting started', items: [
-    ['How do I open the app?', 'Open the app link your coordinator shared, on your phone or laptop, and tap <b>Sign in with Google</b>. Save the link on your home screen so it is one tap away next time.'],
-    ['Which Google account should I use?', 'The same email you gave in the Hasiru Shaale volunteer sign-up form. If the app says your account "is not registered", sign out and try that email, or contact your coordinator.'],
-    ['It says my account "is not active yet". What now?', 'Your coordinator or the office has to switch your account on. Message them; you do not need to sign up again.'],
-    ['Where are my schools?', 'In the tab <b>Your Adopted Schools</b>. You see only the schools given to you. If the list is empty, your coordinator has not given you schools yet.'],
-    ['What do the coloured labels on a school mean?', '<b>Visit due</b>: no visit recorded for 120 days.<br><b>Call due</b>: no call logged for 30 days.<br><b>Location not saved yet / Front photo not taken yet</b>: do these on your next visit.<br><b>Orange ⚠ label</b> (Pit digging / tree guard, Concern, Follow up): your coordinator or the office has a point to act on.<br><b>Red border</b>: the school said it is not willing to support.']
+    ['How do I open the app?', 'Open the app link your Nurturing Volunteer shared, on your phone or laptop, and tap <b>Sign in with Google</b>. Save the link on your home screen so it is one tap away next time.'],
+    ['Which Google account should I use?', 'The same email you gave in the Hasiru Shaale volunteer sign-up form. If the app says your account "is not registered", sign out and try that email, or contact your Nurturing Volunteer.'],
+    ['It says my account "is not active yet". What now?', 'Your Nurturing Volunteer or the office has to switch your account on. Message them; you do not need to sign up again.'],
+    ['Where are my schools?', 'In the tab <b>Your Adopted Schools</b>. You see only the schools given to you. If the list is empty, your Nurturing Volunteer has not given you schools yet.'],
+    ['What do the coloured labels on a school mean?', '<b>Visit due</b>: no visit recorded for 120 days.<br><b>Call due</b>: no call logged for 30 days.<br><b>Location not saved yet / Front photo not taken yet</b>: do these on your next visit.<br><b>Orange ⚠ label</b> (Pit digging / tree guard, Concern, Follow up): your Nurturing Volunteer or the office has a point to act on.<br><b>Red border</b>: the school said it is not willing to support.']
   ] },
   { for: 'Volunteers', title: 'At the school', items: [
-    ['What should I do first when I reach the school?', '<b>1.</b> Take the school\'s <b>front photo</b> in the <b>NoteCam</b> app. <b>2.</b> Save the school\'s <b>current location</b> in <b>WhatsApp</b>. Send both to your coordinator. You can also save them in the app, in the box <b>First thing on arrival</b>.'],
+    ['What should I do first when I reach the school?', '<b>1.</b> Take the school\'s <b>front photo</b> in the <b>NoteCam</b> app. <b>2.</b> Save the school\'s <b>current location</b> in <b>WhatsApp</b>. Send both to your Nurturing Volunteer. You can also save them in the app, in the box <b>First thing on arrival</b>.'],
     ['How do I save the school\'s location?', 'Stand at the school gate and tap <b>📍 Save my current location</b>. Allow location when the phone asks. If a location is already saved and it is wrong, tap <b>Change location</b> and write why.'],
     ['The location does not work on my phone. What can I do?', 'Turn on Location in the phone settings. In Chrome, tap the lock icon next to the address, then Permissions, Location, Allow. If it still fails, open Google Maps, drop a pin on the school, tap Share, copy the link, then tap <b>Location not working? Paste a Google Maps link</b> and paste it there.'],
     ['How do I take the front photo?', 'In <b>School front photo</b>, take a clear picture of the school\'s front with its name board, if there is one. The app makes the photo smaller before sending, so it works on slow networks.'],
     ['Where do I mark that I gave the Hasiru Shaale booklet?', 'In the same box, answer <b>Hasiru Shaale Booklet given to the school?</b>'],
-    ['Is there a checklist before I leave?', 'Yes. At the end of <b>Record your visit</b> there is a <b>Before you leave</b> box: Hasiru Shaale Booklet given to the school, Sent the school\'s photo (taken in NoteCam) to the coordinator, Sent the school\'s current location to the coordinator on WhatsApp. On the paper A4 form there is one more: Sent a photo of this visit form (all filled in) to the coordinator.'],
+    ['Is there a checklist before I leave?', 'Yes. At the end of <b>Record your visit</b> there is a <b>Before you leave</b> box: Hasiru Shaale Booklet given to the school, Sent the school\'s photo (taken in NoteCam) to the Nurturing Volunteer, Sent the school\'s current location to the Nurturing Volunteer on WhatsApp. On the paper A4 form there is one more: Sent a photo of this visit form (all filled in) to the Nurturing Volunteer.'],
   ] },
   { for: 'Volunteers', title: 'Recording a visit', items: [
     ['How do I record a visit?', 'Open the school and go to <b>Record your visit</b>. Fill the form and tap Save at the bottom. Only <b>How did the visit go</b> is required; fill the rest as it applies.'],
     ['What goes in "Who all accompanied you"?', 'The names of people who came with you, for example other volunteers or local helpers.'],
     ['Section A: what if the school got saplings, seeds or both?', 'Tick <b>Saplings</b>, <b>Seeds</b> or both. Each tick opens its own questions.<br><b>Saplings</b>: how many are alive, their health, and how they are being watered.<br><b>Seeds</b>: how many seeds were given, and whether they were sown into packets (Yes / No). If No, write why not.'],
     ['Section B: what do I tick for engagement?', 'Tick <b>Games</b>, <b>Awareness</b> and / or <b>Miracle of Mind session</b>, whatever you did with the children during the visit. If you tick Miracle of Mind, write how many students and how many teachers took part.'],
-    ['Section C: how do I write remarks?', 'Write what you saw in your own words. Tick a box if it applies:<br><b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: your coordinator gets an alert so they can act.<br><b>School not willing to support</b>: tick it only if the school says no, and write the reason in the remarks.'],
+    ['Section C: how do I write remarks?', 'Write what you saw in your own words. Tick a box if it applies:<br><b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: your Nurturing Volunteer gets an alert so they can act.<br><b>School not willing to support</b>: tick it only if the school says no, and write the reason in the remarks.'],
     ['Can I add photos?', 'Yes, up to 5 photos per visit. Clear photos of the saplings and the children\'s activities help the most.'],
     ['I lost network in the middle. Is my work lost?', 'No. The form is kept on your phone as a draft until you save or discard it. Open the school again when you have network and tap Save.'],
     ['I made a mistake after saving. Can I fix it?', 'Yes, you can edit or delete your own visit within 72 hours of saving it. After that, ask the office.'],
@@ -4043,18 +4054,18 @@ var FAQS = [
   { for: 'Volunteers', title: 'Calls, alerts and follow up', items: [
     ['How often should I call my school?', 'About once a month. The school shows <b>Call due</b> when 30 days have passed since the last call.'],
     ['How do I log a call?', 'Open the school and tap <b>+ Log a call</b>. Choose who you spoke to and how, write short notes, and add the date of your next visit if one was fixed. Then tap Save.'],
-    ['What do the ticks in the call log mean?', '<b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: tick these when something needs action. Your coordinator gets an alert.<br><b>School not willing to support</b>: tick it only if the school says it does not want to continue, and write the reason in the notes.'],
-    ['A volunteer shows "🆕 New: call and orient". What do I do?', 'New volunteers get their coordinator automatically from the team\'s mapping tab (by their nearest centre and cluster). Call them, welcome them and explain the steps: read the ToolKit, tick "I understood", then Request schools. Then tap <b>Called and oriented ✓</b> (in Volunteers or Alerts).'],
-    ['Where is the ToolKit (Complete Guide for School Visits)?', 'On top of <b>Your Adopted Schools</b>: tap <b>📖 Open the ToolKit</b>. New volunteers read it, tick <b>' + 'I understood the ToolKit and am ready for school visits' + '</b>, tap Submit, then <b>Request schools</b>: your coordinator gets an alert and gives you schools.'],
-    ['What if the school asks for a different date that does not suit me?', 'In the call log tick <b>' + 'School is asking for a different date (not suitable for me)' + '</b> and write the date they asked for in the notes. Your coordinator gets an alert and can give the school to another volunteer.'],
+    ['What do the ticks in the call log mean?', '<b>Pit digging / tree guard</b>, <b>Concern</b> or <b>Follow up</b>: tick these when something needs action. Your Nurturing Volunteer gets an alert.<br><b>School not willing to support</b>: tick it only if the school says it does not want to continue, and write the reason in the notes.'],
+    ['A volunteer shows "🆕 New: call and orient". What do I do?', 'New volunteers get their Nurturing Volunteer automatically from the team\'s mapping tab (by their nearest centre and cluster). Call them, welcome them and explain the steps: read the ToolKit, tick "I understood", then Request schools. Then tap <b>Mark done ✓</b> next to <b>Call and Orient</b> (in Volunteers or Alerts).'],
+    ['Where is the ToolKit (Complete Guide for School Visits)?', 'On top of <b>Your Adopted Schools</b>: tap <b>📖 Open the ToolKit</b>. New volunteers read it, tick <b>' + 'I understood the ToolKit and am ready for school visits' + '</b>, tap Submit, then <b>Request schools</b>: your Nurturing Volunteer gets an alert and gives you schools.'],
+    ['What if the school asks for a different date that does not suit me?', 'In the call log tick <b>' + 'School is asking for a different date (not suitable for me)' + '</b> and write the date they asked for in the notes. Your Nurturing Volunteer gets an alert and can give the school to another volunteer.'],
     ['My school shows "Partner" or "You are the supporting volunteer". What does it mean?', 'Two volunteers go to this school as a pair. The school is in both your lists and either of you can record the visit. Fill the visit form <b>once</b> for the pair: if your partner already filled it, the app tells you and lets you open and change their form.'],
-    ['What happens after I tick Follow up?', 'It shows as an orange ⚠ label on the school and in your coordinator\'s Alerts list. Your coordinator will take it forward, so write clearly what needs to be done.']
+    ['What happens after I tick Follow up?', 'It shows as an orange ⚠ label on the school and in your Nurturing Volunteer\'s Alerts list. Your Nurturing Volunteer will take it forward, so write clearly what needs to be done.']
   ] },
   { for: 'Volunteers', title: 'Correcting school details, photos and videos', items: [
-    ['The school\'s phone number or HM name is wrong. How do I fix it?', 'Open the school and tap <b>Something wrong? Update details</b>. Write the correct value and save. Your coordinator checks it before it changes. Until then, the old value stays and the new one shows under it as <b>Proposed</b>.'],
+    ['The school\'s phone number or HM name is wrong. How do I fix it?', 'Open the school and tap <b>Something wrong? Update details</b>. Write the correct value and save. Your Nurturing Volunteer checks it before it changes. Until then, the old value stays and the new one shows under it as <b>Proposed</b>.'],
     ['Can I share more photos, audio or videos of the school?', 'Yes. Use <b>Photos, audio and video</b> on the school\'s page. Each file can be up to 100 MB. It uploads in the background with a progress bar; if the signal drops, it continues where it stopped.']
   ] },
-  { for: 'Coordinators', title: 'Who to give special schools to', items: [
+  { for: 'Nurturing Volunteers', title: 'Who to give special schools to', items: [
     ['A school says "Not interested in Phase 1". What do I do?', 'Give it to a <b>core volunteer</b>. They can gauge the school\'s willingness in Phase 2. The school page and the Give button remind you of this.'],
     ['A school says "Same campus or nearby" or "Merged with …". What do I do?', 'Give both schools to the <b>same volunteer</b>. These schools are on the same campus or very close by (same village), so one volunteer can visit both. When you give one, the app tells you who has the other one, and offers to give both together if the other one is still free.'],
     ['How do I send a pair of volunteers to a school, or move a school to another volunteer?', 'In Assignments choose <b>Give schools to</b> and, under it, <b>Supporting volunteer (optional)</b>: every school you then give goes to both. Both stay chosen, so you can give a few schools, change either person, and give more. For a school already given, tap <b>🤝 Add partner</b> to add a supporting volunteer, or <b>Reassign</b> to move the school straight to another volunteer. Reassign also asks whether to keep, change or remove the supporting volunteer. A call alert "Date not suitable" has its own <b>Reassign</b> button.'],
@@ -4066,7 +4077,7 @@ var FAQS = [
     ['My location is not saving.', 'Turn on Location on your phone. In Chrome, tap the lock icon next to the address, then Permissions, Location, Allow. Or paste a Google Maps link instead.'],
     ['The map does not show all schools.', 'The map shows only the schools given to you. That is expected.'],
     ['It says I am not registered, or I see someone else\'s schools.', 'Check which Google account you are signed in with. Sign out and sign in with the email you gave in the volunteer sign-up form.'],
-    ['Something else is not working.', 'Take a screenshot and send it to your coordinator. They will help or pass it on.']
+    ['Something else is not working.', 'Take a screenshot and send it to your Nurturing Volunteer. They will help or pass it on.']
   ] }
 ];
 function screenFaqs() {
@@ -4083,7 +4094,7 @@ function screenFaqs() {
       }).join('') + '</section>';
     });
   });
-  h += '</div><p class="small" id="faqnone" hidden>No question matches. Try another word, or ask your coordinator.</p>';
+  h += '</div><p class="small" id="faqnone" hidden>No question matches. Try another word, or ask your Nurturing Volunteer.</p>';
   setMain(h);
   document.getElementById('faqfind').addEventListener('input', function () {
     var w = this.value.trim().toLowerCase(), any = false;
@@ -4154,11 +4165,11 @@ function drawTracker() {
   var plan = TRK.mode === 'plan', k = plan ? 'plan' : 'went', pk = plan ? 'pplan' : 'pwent', ok = plan ? 'oplan' : 'owent';
   var isAdmin = APP.me.role === 'Admin';
   var h = '<div class="filters">' +
-    (isAdmin ? '<select id="trkcoord" aria-label="Coordinator"><option value="">Choose a coordinator…</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (TRK.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
+    (isAdmin ? '<select id="trkcoord" aria-label="Nurturing Volunteer"><option value="">Choose a Nurturing Volunteer…</option>' + res.coords.map(function (c) { return '<option value="' + esc(c.email) + '"' + (TRK.coord === c.email ? ' selected' : '') + '>' + esc(c.name) + '</option>'; }).join('') + '</select>' : '') +
     '<label class="small" style="display:inline-flex;gap:6px;align-items:center">Date <input type="date" id="trkdate" value="' + esc(TRK.date) + '" min="' + isoAdd(res.today, -14) + '" max="' + isoAdd(res.today, 7) + '"></label>' +
     (TRK.date !== res.today ? '<button class="btn sm" type="button" id="trktoday">Today</button>' : '') + '</div>';
   h += '<h3 style="margin:4px 0 10px">' + esc(dayLong(TRK.date)) + (res.coordName && isAdmin ? ' · ' + esc(res.coordName) : '') + '</h3>';
-  if (isAdmin && !res.coord) { box.innerHTML = h + '<p class="msg">Choose a coordinator to fill their plan or who went. Reports for everyone are in <a href="#admin/reports">Reports</a>.</p>'; wireTrackerTop(); return; }
+  if (isAdmin && !res.coord) { box.innerHTML = h + '<p class="msg">Choose a Nurturing Volunteer to fill their plan or who went. Reports for everyone are in <a href="#admin/reports">Reports</a>.</p>'; wireTrackerTop(); return; }
   h += '<div class="trk-mode" role="group" aria-label="Morning or evening"><button type="button" data-trkmode="plan" aria-pressed="' + plan + '">Morning: plan</button><button type="button" data-trkmode="went" aria-pressed="' + !plan + '">Evening: who went</button></div>';
   h += '<p class="small">' + (plan ? 'Your volunteers who are available on this day. Tick the schools they will visit and who is going.' : 'The plan of the day. Tick the schools they reached and the people who went. Visit forms and A4 forms show here by themselves.') +
     ' <label style="white-space:nowrap"><input type="checkbox" id="trkall"' + (TRK.all ? ' checked' : '') + '> Show all my volunteers</label></p>';
@@ -4273,7 +4284,7 @@ function repNames(list, oneDay) {   // own vehicle / no vehicle lists
     var day = l.filter(function (x) { return x.comingFor !== 'Ashram Stay'; }).length;
     var h = '<h4 style="margin:14px 0 6px">' + title + ': ' + l.length + ' <span class="small">(' + day + ' day visit, ' + (l.length - day) + ' Ashram Stay)</span></h4>';
     if (!l.length) return h + '<p class="small">Nobody.</p>';
-    return h + '<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>' + (oneDay ? 'Date' : 'Dates') + '</th><th>Coming for</th>' + (veh ? '<th>Vehicle</th>' : '') + '<th>Area</th><th>Gender</th><th>Coordinator</th></tr></thead><tbody>' +
+    return h + '<div class="tbl-wrap"><table><thead><tr><th>#</th><th>Name</th><th>' + (oneDay ? 'Date' : 'Dates') + '</th><th>Coming for</th>' + (veh ? '<th>Vehicle</th>' : '') + '<th>Area</th><th>Gender</th><th>Nurturing Volunteer</th></tr></thead><tbody>' +
       l.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + '</td><td>' + esc(dates(x)) + '</td><td>' + esc(x.comingFor) + '</td>' + (veh ? '<td>' + esc(x.vehicle) + '</td>' : '') + '<td>' + esc(x.area || '-') + '</td><td>' + esc(x.gender || '-') + '</td><td>' + esc(x.coordinator || '-') + '</td></tr>'; }).join('') + '</tbody></table></div>';
   };
   return table(own, 'Own vehicle', true) + table(none, 'No vehicle', false);
@@ -4323,8 +4334,8 @@ function drawReport() {
       m.byTaluk.map(function (t) { var tot = SAPG.reduce(function (a, g) { return a + t[g]; }, 0); return '<tr><td>' + esc(t.taluk) + '</td>' + SAPG.map(function (g) { return '<td class="n">' + (t[g] || '') + '</td>'; }).join('') + '<td class="n"><b>' + tot + '</b></td></tr>'; }).join('') +
       '<tr><td><b>Total</b></td>' + SAPG.map(function (g) { return '<td class="n"><b>' + (m.byGroup[g] || '') + '</b></td>'; }).join('') + '<td class="n"><b>' + m.planned + '</b></td></tr></tbody></table></div>';
     var filled = m.plans.filter(function (p) { return p.planOn; }).length;
-    h += '<h4 style="margin:14px 0 6px">Plans filled by coordinators <span class="small">(' + filled + ' of ' + m.plans.length + ' are in)</span></h4>';
-    h += m.plans.length ? '<div class="tbl-wrap"><table><thead><tr><th>Coordinator</th><th class="n">Available volunteers</th><th class="n">Schools</th><th class="n">People</th><th>Plan saved</th></tr></thead><tbody>' +
+    h += '<h4 style="margin:14px 0 6px">Plans filled by Nurturing Volunteers <span class="small">(' + filled + ' of ' + m.plans.length + ' are in)</span></h4>';
+    h += m.plans.length ? '<div class="tbl-wrap"><table><thead><tr><th>Nurturing Volunteer</th><th class="n">Available volunteers</th><th class="n">Schools</th><th class="n">People</th><th>Plan saved</th></tr></thead><tbody>' +
       m.plans.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td class="n">' + p.available + '</td><td class="n">' + p.schools + '</td><td class="n">' + p.people + '</td><td>' + (p.planOn ? esc(p.planOn) : '<span class="chip warn">Not filled yet</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="small">No volunteer is available on this day.</p>';
   } else if (k === 'evening') {
     h += '<h3>' + esc(dayLong(res.date)) + '</h3><div class="grid-tiles">' + tile(e.covered + ' <span class="small">(' + e.coveredPlanned + ' of ' + e.planned + ' planned)</span>', 'schools covered today') +
@@ -4378,8 +4389,8 @@ function drawReport() {
 // phone's Back button moves back inside the app instead of closing it.
 var TOP = {
   vol: { label: 'tabVolunteer', roles: ['Volunteer', 'Coordinator', 'Admin'] },
-  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['tracker', 'Daily tracker'], ['reports', 'Reports'], ['corrections', 'Corrections']] },
-  admin: { label: 'tabAdmin', roles: ['Admin'], subs: [['dashboard', 'Dashboard'], ['reports', 'Reports'], ['tracker', 'Daily tracker'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['volunteers', 'Volunteers'], ['coordinators', 'Coordinators'], ['a4', 'A4 forms'], ['corrections', 'Corrections']] },
+  coord: { label: 'tabCoordinator', roles: ['Coordinator'], subs: [['volunteers', 'Volunteers'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['corrections', 'Corrections']] },   // v9.37: no Dashboard, Daily tracker or Reports
+  admin: { label: 'tabAdmin', roles: ['Admin'], subs: [['dashboard', 'Dashboard'], ['reports', 'Reports'], ['tracker', 'Daily tracker'], ['alerts', 'Alerts'], ['assign', 'Assignments'], ['volunteers', 'Volunteers'], ['coordinators', 'Nurturing Volunteers'], ['a4', 'A4 forms'], ['corrections', 'Corrections']] },
   map: { label: 'tabMap', roles: ['Volunteer', 'Coordinator', 'Admin'] },
   faq: { label: 'tabFaq', roles: ['Volunteer', 'Coordinator', 'Admin'] }
 };
@@ -4489,6 +4500,8 @@ function addAlerts(s, ticks) {
 }
 function chip(t, kind) { return '<span class="chip' + (kind ? ' ' + kind : '') + '">' + esc(t) + '</span>'; }
 function kv(label, value) { return '<div><dt>' + esc(label) + '</dt><dd>' + esc(value === '' || value === null || value === undefined ? '-' : value) + '</dd></div>'; }
+// v9.37: the Coordinator role is called Nurturing Volunteer in the app (the Sheet keeps "Coordinator")
+function roleName(r) { return r === 'Coordinator' ? 'Nurturing Volunteer' : r; }
 function opts(list, cur) { return '<option value="">Choose…</option>' + (list || []).map(function (x) { return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
 function setMain(html) { document.getElementById('main').innerHTML = html; }
 function toast(text) {
@@ -4537,10 +4550,10 @@ var FL = {
     vol: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="18" r="9" fill="#c88b62"/><path d="M23 16c1-7 6-9 9-9s8 2 9 9c-3-3-6-4-9-4s-6 1-9 4z" fill="#2b2420"/><path d="M16 58c0-14 6-24 16-24s16 10 16 24z" fill="#1a5fb4"/><path d="M27 34l5 8 5-8" fill="#e7efe9"/><path d="M44 44c4-1 7 2 7 6" stroke="#2f6b45" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M47 38c2 2 5 2 6 0-1-3-4-4-6-3z" fill="#2f8f4e"/></svg>',
     school: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 56h48" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M32 6v12" stroke="#2f6b45" stroke-width="2"/><path d="M32 6h10l-3 3 3 3H32z" fill="#c98a00"/><path d="M10 30 32 18l22 12z" fill="#b3261e"/><rect x="14" y="30" width="36" height="26" fill="#fff4dc" stroke="#8a5a00" stroke-width="2"/><rect x="28" y="40" width="8" height="16" fill="#8a5a00"/><g fill="#1a5fb4"><rect x="18" y="35" width="7" height="7"/><rect x="39" y="35" width="7" height="7"/></g><path d="M50 56c0-6 3-9 5-10 1 4-1 8-5 10z" fill="#2f8f4e"/></svg>'
   },
-  name: { office: 'Ashram (SSB)', fac: 'Facilitator', vol: 'Volunteer', school: 'School' },
+  name: { office: 'Ashram (SSB)', fac: 'Nurturing Volunteer', vol: 'Volunteer', school: 'School' },
   leg: {
-    of: { a: 'office', b: 'fac', t: 'Ashram (SSB) ⇄ Facilitator', out: ['ToolKit', 'Web app', 'Orientation', 'Capacity building', 'SOP', 'Assigning areas'], back: ['Data', 'Feedback', 'Experience sharing, suggestions', 'About volunteers'] },
-    fv: { a: 'fac', b: 'vol', t: 'Facilitator ⇄ Volunteer', out: ['Volunteer mobilisation', 'Orientation: event SOP, roles, web app, fuel & accounts', 'Capacity-building meetings, nurture', 'School allocation', 'ToolKit', 'Travel & accommodation'], back: ['Data', 'Feedback', 'Experience sharing', 'About the school'] },
+    of: { a: 'office', b: 'fac', t: 'Ashram (SSB) ⇄ Nurturing Volunteer', out: ['ToolKit', 'Web app', 'Orientation', 'Capacity building', 'SOP', 'Assigning areas'], back: ['Data', 'Feedback', 'Experience sharing, suggestions', 'About volunteers'] },
+    fv: { a: 'fac', b: 'vol', t: 'Nurturing Volunteer ⇄ Volunteer', out: ['Volunteer mobilisation', 'Orientation: event SOP, roles, web app, fuel & accounts', 'Capacity-building meetings, nurture', 'School allocation', 'ToolKit', 'Travel & accommodation'], back: ['Data', 'Feedback', 'Experience sharing', 'About the school'] },
     vs: { a: 'vol', b: 'school', t: 'Volunteer ⇄ School', out: ['Event SOP', 'Web app', 'Travel', 'Ashram POC number for the school'], back: ['Data', 'Experience'], at: 'At the school: introduction event, data capture, sapling health awareness.' },
     so: { a: 'school', b: 'office', t: 'School ⇄ Ashram (SSB)', out: ['Direct contact only when needed'], back: ['Calls to the Ashram POC (backup)'], at: 'The volunteer is the school’s contact. The Ashram POC number is the backup.' }
   },
@@ -4611,10 +4624,10 @@ function flowDetail() {
   var role = FL.role, node = FL.node, show = FL.see[role], d = FL.data;
   var li = function (a) { return '<ul>' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; };
   var h = '<div class="brand">' + (FL.here[role] === node ? 'You are here' : 'Step') + '</div><h2>' + esc(FL.name[node]) + '</h2>';
-  if (role === 'vol' && node === 'office') h += '<div class="fl-note">The Ashram (SSB) team supports you through your coordinator. For the school, the Ashram POC number is the backup contact.</div>';
+  if (role === 'vol' && node === 'office') h += '<div class="fl-note">The Ashram (SSB) team supports you through your Nurturing Volunteer. For the school, the Ashram POC number is the backup contact.</div>';
   if (role === 'admin' && node === 'office') {
     h += d && d.groups ? '<div class="fl-groups">' + d.groups.map(function (g) {
-      return '<div class="fl-grp' + (/group 3/i.test(g.title) ? ' k3' : '') + '"><b>' + esc(g.title) + (/group 3/i.test(g.title) ? ' · talks to facilitators and volunteers' : '') + '</b>' +
+      return '<div class="fl-grp' + (/group 3/i.test(g.title) ? ' k3' : '') + '"><b>' + esc(g.title) + (/group 3/i.test(g.title) ? ' · talks to Nurturing Volunteers and volunteers' : '') + '</b>' +
         g.items.map(function (x) { return '<p>' + esc(x.area) + '<br><small>' + esc(x.name || 'To be decided') + (x.phone ? ' · ' + esc(x.phone) : '') + '</small></p>'; }).join('') + '</div>';
     }).join('') + '</div><p class="small" style="margin:-4px 0 12px">Names and numbers are in the Sheet tab “Flow POCs”.</p>' : '<p class="small">Loading the POCs…</p>';
   }

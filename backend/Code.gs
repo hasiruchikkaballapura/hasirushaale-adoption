@@ -123,7 +123,7 @@
  */
 
 // ===== START 0.0 Version =====
-var APP_VERSION = '2026-12-30 v9.36.3';
+var APP_VERSION = '2027-01-02 v9.37';
 // ===== END 0.0 =====
 
 
@@ -489,7 +489,7 @@ function whoIs_(email) {
     throw e1;
   }
   if (String(clean_(get_(row, 'Status'))).toLowerCase() !== 'active') {
-    var e2 = new Error('Your account (' + email + ') is not active yet. Please contact the office or your coordinator.');
+    var e2 = new Error('Your account (' + email + ') is not active yet. Please contact the office or your Nurturing Volunteer.');
     e2.notRegistered = true;
     throw e2;
   }
@@ -523,7 +523,7 @@ function forgetPerson_(email) {
 // Admin can do everything a coordinator can; everyone can see their own schools.
 function need_(person, role) {
   var rank = { Volunteer: 1, Coordinator: 2, Admin: 3 };
-  if ((rank[person.role] || 0) < rank[role]) throw new Error('This needs the ' + role + ' role.');
+  if ((rank[person.role] || 0) < rank[role]) throw new Error('This needs the ' + (role === 'Coordinator' ? 'Nurturing Volunteer' : role) + ' role.');
 }
 // ===== END 10.3 =====
 
@@ -1228,11 +1228,14 @@ function refreshVolTab() {
     var mp = { set: 0 };
     try { touch_(); mp = applyMapping_(); } catch (e) { log_('refresh', 'Mapping tab not applied', String(e.message || e)); }   // v9.23
     if (add.length || mp.set || mp.moved || mp.added || mp.roles) bumpData_();   // v9.30: new or moved volunteers: remembered answers are old
-    try { touch_(); refreshVolLists_(); } catch (e) { log_('refresh', 'Volunteer list tabs not refreshed', String(e.message || e)); }   // v9.28
-    return { added: add.length, mapped: mp.set, coordinatorsAdded: mp.added || 0 };
+    var out = { added: add.length, mapped: mp.set, coordinatorsAdded: mp.added || 0 };
   } finally {
     lock.releaseLock();
   }
+  // v9.37: the volunteer list tabs are rebuilt AFTER the lock is let go. They only write their own tabs, and holding
+  // the lock for this long made every save in the app wait (up to 20 s) each time the 15-minute refresh ran.
+  try { touch_(); refreshVolLists_(); } catch (e) { log_('refresh', 'Volunteer list tabs not refreshed', String(e.message || e)); }   // v9.28
+  return out;
 }
 // ===== END 40.1 =====
 
@@ -1249,8 +1252,8 @@ var FLOW_ROWS = [
   ['toolkit', 'Group 2', 'ToolKit', 'Prasanna', '', ''],
   ['data', 'Group 2', 'Data & information', 'Vijay', '', ''],
   ['clusters', 'Group 2', 'Clusters & areas', '', '', ''],
-  ['mobilisation', 'Group 3', 'Volunteer mobilisation', '', '', 'Talks to facilitators and volunteers'],
-  ['capacity', 'Group 3', 'Orientation & capacity building', '', '', 'Talks to facilitators and volunteers'],
+  ['mobilisation', 'Group 3', 'Volunteer mobilisation', '', '', 'Talks to Nurturing Volunteers and volunteers'],
+  ['capacity', 'Group 3', 'Orientation & capacity building', '', '', 'Talks to Nurturing Volunteers and volunteers'],
   ['travel', 'Group 4', 'Travel, boarding & accounts', '', '', '']
 ];
 function flowTab_() {
@@ -1273,7 +1276,7 @@ function flowInfo_(person) {
   var role = person.role === 'Admin' ? 'admin' : person.role === 'Coordinator' ? 'coord' : 'vol';
   var contacts;
   if (role === 'vol') {
-    var c = { label: 'Your coordinator', name: '', phone: '' };
+    var c = { label: 'Your Nurturing Volunteer', name: '', phone: '' };
     if (person.coordinator) {
       var vt = read_(tab_('Vol tab')).rows, cr = mainRowOf_(vt, person.coordinator);
       c.name = cr ? clean_(get_(cr, 'Name')) || person.coordinator : person.coordinator;
@@ -2688,7 +2691,7 @@ function dashboard_(f) {
 // f.from / f.to (yyyy-mm-dd, both optional) filter BOTH allocations (School Status "Assigned on") and visits, calls, A4 forms.
 // "Allocated" counts schools the volunteer still holds (a school taken back is no longer theirs).
 function coordDash_(person, f) {
-  need_(person, 'Coordinator');
+  need_(person, 'Admin');   // v9.37: dashboards are for admins only
   f = f || {};
   var from = /^\d{4}-\d{2}-\d{2}$/.test(f.from || '') ? f.from : '', to = /^\d{4}-\d{2}-\d{2}$/.test(f.to || '') ? f.to : '';
   var inRange = function (d) { return !!d && (!from || d >= from) && (!to || d <= to); };
@@ -2802,7 +2805,7 @@ function volVisitors_(person, f) {
   return { rows: rows, all: rows.length, active: rows.filter(function (x) { return x.active; }).length, inactive: rows.filter(function (x) { return !x.active; }).length };
 }
 function dashList_(person, f) {
-  need_(person, 'Coordinator');
+  need_(person, 'Admin');   // v9.37: dashboards are for admins only
   f = f || {};
   var main = f.scope === 'main';
   if (main) need_(person, 'Admin');
@@ -3067,6 +3070,10 @@ function saplingKinds_() {
     var sh = userTab_('TAB_SAPLING_KINDS');
     if (sh.getLastRow() < 2) return [];
     var out = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(function (r) { return String(clean_(r[0])); }).filter(String);
+    // v9.37: "Ithare" (others) is shown as "Others", at the end of the list
+    var other = out.filter(function (k) { return /^(ithare|others?)$/i.test(k); }).length;
+    out = out.filter(function (k) { return !/^(ithare|others?)$/i.test(k); });
+    if (other) out.push('Others');
     try { cache.put(ck, JSON.stringify(out), 600); } catch (x2) { }
     return out;
   } catch (e) { return []; }
@@ -3144,7 +3151,7 @@ function trackerWho_(person, req, coords) {
   var e = email_(req.coord);
   if (!e) return null;
   var c = coords.filter(function (x) { return x.email === e; })[0];
-  if (!c) throw new Error('This coordinator is not active.');
+  if (!c) throw new Error('This Nurturing Volunteer is not active.');
   return { role: 'Coordinator', email: c.email, name: c.name };
 }
 function ownVehicle_(commute) { return /two.?wheeler|four.?wheeler/i.test(String(commute || '')); }   // same rule as the Vols tabs (v9.28)
@@ -3152,7 +3159,7 @@ function ownVehicle_(commute) { return /two.?wheeler|four.?wheeler/i.test(String
 
 // ===== START 86.2 A coordinator's day (morning plan, evening who went) =====
 function trackerDay_(person, req) {
-  need_(person, 'Coordinator');
+  need_(person, 'Admin');   // v9.37: admins only
   var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date) || today;
   var coords = activeCoords_(), who = trackerWho_(person, req, coords);
   var out = { ok: true, date: date, today: today, coords: person.role === 'Admin' ? coords : [], coord: who ? who.email : '', coordName: who ? who.name || '' : '', teams: [], planOn: '', wentOn: '' };
@@ -3189,12 +3196,12 @@ function trackerDay_(person, req) {
 }
 // req: date, coord (admin), mode 'plan' | 'went', teams [{vol, plan:[ids], went:[ids], pplan:[emails], pwent:[emails], oplan, owent}]
 function trackerSave_(person, req) {
-  need_(person, 'Coordinator');
+  need_(person, 'Admin');   // v9.37: admins only
   var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date);
   if (!date) throw new Error('Choose a date.');
   if (date < addDays_(today, -14) || date > addDays_(today, 7)) throw new Error('The date must be within the last 14 days or the next 7 days.');
   var coords = activeCoords_(), who = trackerWho_(person, req, coords);
-  if (!who) throw new Error('Choose a coordinator first.');
+  if (!who) throw new Error('Choose a Nurturing Volunteer first.');
   var mode = req.mode === 'went' ? 'went' : 'plan';
   var mine = {};
   volunteerList_(who).forEach(function (v) { mine[v.email] = v; });
@@ -3297,7 +3304,7 @@ function newForms_(from, to) {
   return n;
 }
 function dailyReport_(person, req) {
-  need_(person, 'Coordinator');
+  need_(person, 'Admin');   // v9.37: admins only
   var today = ist_(new Date(), 'yyyy-MM-dd'), date = okDay_(req.date) || today;
   var all = allSchools_(), T = all.filter(inTotal_), byId = {};
   all.forEach(function (s) { byId[s.id] = s; });
@@ -3610,6 +3617,7 @@ function doPost(e) {
 function handle_(req) {
   req = req || {};
   fresh_();
+  var t0 = Date.now();   // v9.37
   try {
     var action = req.action || '';
     if (action === 'ping') {
@@ -3634,6 +3642,9 @@ function handle_(req) {
     if (!READ_ACTIONS[action] && res && res.ok !== false && !NO_CHANGE_ACTIONS[action]) {   // v9.30: something changed, so remembered answers are old
       if (MEDIA_ACTIONS[action]) bumpMedia_(); else bumpData_();   // v9.33: a photo/video only changes that school's page
     }
+    // v9.37: a request that took long is noted in the Log, so slowness can be traced later
+    var ms = Date.now() - t0;
+    if (ms > 12000) { try { log_(person.email, 'Slow request', action + ' took ' + Math.round(ms / 1000) + ' s'); } catch (e2) { } }
     return res;
   } catch (err) {
     return { ok: false, error: String(err && err.message || err), needSignIn: !!(err && err.needSignIn), notRegistered: !!(err && err.notRegistered) };
@@ -3802,7 +3813,7 @@ function route_(person, req) {
       case 'map':
         var ms = settings_();
         if (person.role === 'Volunteer' && !/^on$/i.test(String(ms.MAP_VOLUNTEERS).trim())) throw new Error('The map is switched off for volunteers.');
-        if (person.role === 'Coordinator' && !/^on$/i.test(String(ms.MAP_COORDINATORS).trim())) throw new Error('The map is switched off for coordinators.');
+        if (person.role === 'Coordinator' && !/^on$/i.test(String(ms.MAP_COORDINATORS).trim())) throw new Error('The map is switched off for Nurturing Volunteers.');
         return { ok: true, points: mapPoints_(person) };
       case 'refreshVolunteers':
         need_(person, 'Admin');
